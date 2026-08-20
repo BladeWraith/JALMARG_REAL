@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>JalMarg — Delhi NCR monsoon desk</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="mark">JM</span>
+      <div>
+        <h1>JalMarg</h1>
+        <p>Delhi NCR waterlogging &amp; emergency access · demo</p>
+      </div>
+    </div>
+    <div class="clock">
+      <span id="liveDot" class="dot"></span>
+      <span id="clockLabel">scenario</span>
+      <strong id="updatedAt">—</strong>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="rail">
+      <section>
+        <h2>Rainfall</h2>
+        <div class="rain-readout">
+          <span id="rainValue">50</span><small>mm in 3 hours</small>
+        </div>
+        <input id="rain" type="range" min="0" max="120" step="1" value="50" />
+        <div class="chips">
+          <button data-rain="10" type="button">Light 10</button>
+          <button data-rain="25" type="button">Heavy 25</button>
+          <button data-rain="50" type="button">50 mm</button>
+          <button data-rain="80" type="button">Extreme 80</button>
+        </div>
+        <button id="liveRain" class="ghost" type="button">Use live Open-Meteo</button>
+        <p id="liveRainNote" class="note">Live rain is usually low outside a storm. Use 50 mm for the pitch.</p>
+      </section>
+
+      <section>
+        <h2>Now</h2>
+        <ul class="stats" id="stats"></ul>
+      </section>
+
+      <section>
+        <h2>Ambulance path</h2>
+        <label class="sr">Preset</label>
+        <select id="preset"></select>
+        <p class="note" id="presetStory"></p>
+        <div class="row">
+          <button id="routeBtn" class="primary" type="button">Compute safer route</button>
+        </div>
+        <p class="note">Or click the map: first click origin, second click destination.</p>
+        <div id="routeBox" class="route-box"></div>
+      </section>
+
+      <section>
+        <h2>Cut off / at risk</h2>
+        <ul id="facilityList" class="list"></ul>
+      </section>
+
+      <p class="disclaimer" id="disclaimer"></p>
+    </aside>
+
+    <main>
+      <div id="map"></div>
+      <div class="legend">
+        <span><i class="swatch blocked"></i> Blocked</span>
+        <span><i class="swatch likely"></i> Likely</span>
+        <span><i class="swatch watch"></i> Watch</span>
+        <span><i class="swatch naive"></i> Naive path</span>
+        <span><i class="swatch safe"></i> Safer path</span>
+      </div>
+    </main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

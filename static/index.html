@@ -3,62 +3,72 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#12171e" />
   <title>JalMarg — Delhi NCR monsoon desk</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
+  <a class="skip" href="#mapPanel">Skip to map</a>
+
   <header class="top">
     <div class="brand">
-      <span class="mark">JM</span>
-      <div>
+      <span class="mark" aria-hidden="true">JM</span>
+      <div class="brand-text">
         <h1>JalMarg</h1>
         <p>Delhi NCR waterlogging &amp; emergency access · demo</p>
       </div>
     </div>
     <div class="clock">
-      <span id="liveDot" class="dot"></span>
+      <span id="liveDot" class="dot" aria-hidden="true"></span>
       <span id="clockLabel">scenario</span>
       <strong id="updatedAt">—</strong>
     </div>
   </header>
 
   <div class="shell">
-    <aside class="rail">
+    <aside class="rail" aria-label="Scenario controls">
       <section>
         <h2>Rainfall</h2>
         <div class="rain-readout">
           <span id="rainValue">50</span><small>mm in 3 hours</small>
         </div>
+        <label class="sr" for="rain">Rainfall in millimetres over three hours</label>
         <input id="rain" type="range" min="0" max="120" step="1" value="50" />
-        <div class="chips">
-          <button data-rain="10" type="button">Light 10</button>
-          <button data-rain="25" type="button">Heavy 25</button>
-          <button data-rain="50" type="button">50 mm</button>
-          <button data-rain="80" type="button">Extreme 80</button>
+        <div class="chips" role="group" aria-label="Rainfall presets">
+          <button data-rain="10" type="button" aria-label="Light rain, 10 millimetres">Light 10</button>
+          <button data-rain="25" type="button" aria-label="Heavy rain, 25 millimetres">Heavy 25</button>
+          <button data-rain="50" type="button" aria-label="50 millimetres">50 mm</button>
+          <button data-rain="80" type="button" aria-label="Extreme rain, 80 millimetres">Extreme 80</button>
         </div>
         <button id="liveRain" class="ghost" type="button">Use live Open-Meteo</button>
         <p id="liveRainNote" class="note">Live rain is usually low outside a storm. Use 50 mm for the pitch.</p>
       </section>
 
-      <section>
-        <h2>Now</h2>
-        <ul class="stats" id="stats"></ul>
+      <section class="sect-route">
+        <h2>Ambulance path</h2>
+        <label class="sr" for="preset">Ambulance scenario preset</label>
+        <select id="preset"></select>
+        <div class="prefer" role="group" aria-label="Route preference">
+          <button type="button" class="prefer-btn" data-prefer="time">Shortest time</button>
+          <button type="button" class="prefer-btn is-active" data-prefer="balanced">Balanced</button>
+          <button type="button" class="prefer-btn" data-prefer="safety">Highest safety</button>
+        </div>
+        <div class="row">
+          <button id="routeBtn" class="primary" type="button">Find route options</button>
+        </div>
+        <div id="routeBox" class="route-box" role="status" aria-live="polite" aria-atomic="true"></div>
+        <p class="note" id="presetStory"></p>
+        <p class="note">Or click the map: first click origin, second click destination. Then pick a route from the list.</p>
       </section>
 
       <section>
-        <h2>Ambulance path</h2>
-        <label class="sr">Preset</label>
-        <select id="preset"></select>
-        <p class="note" id="presetStory"></p>
-        <div class="row">
-          <button id="routeBtn" class="primary" type="button">Compute safer route</button>
-        </div>
-        <p class="note">Or click the map: first click origin, second click destination.</p>
-        <div id="routeBox" class="route-box"></div>
+        <h2>Now</h2>
+        <ul class="stats" id="stats"></ul>
       </section>
 
       <section>
@@ -69,14 +79,14 @@
       <p class="disclaimer" id="disclaimer"></p>
     </aside>
 
-    <main>
+    <main id="mapPanel" tabindex="-1" aria-label="Waterlogging map">
       <div id="map"></div>
-      <div class="legend">
-        <span><i class="swatch blocked"></i> Blocked</span>
-        <span><i class="swatch likely"></i> Likely</span>
-        <span><i class="swatch watch"></i> Watch</span>
-        <span><i class="swatch naive"></i> Naive path</span>
-        <span><i class="swatch safe"></i> Safer path</span>
+      <div class="legend" aria-label="Map legend">
+        <span><i class="swatch blocked" aria-hidden="true"></i> Blocked</span>
+        <span><i class="swatch likely" aria-hidden="true"></i> Likely</span>
+        <span><i class="swatch watch" aria-hidden="true"></i> Watch</span>
+        <span><i class="swatch naive" aria-hidden="true"></i> Other options</span>
+        <span><i class="swatch safe" aria-hidden="true"></i> Selected / recommended</span>
       </div>
     </main>
   </div>

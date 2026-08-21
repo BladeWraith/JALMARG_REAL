@@ -51,19 +51,18 @@ def _level(score: float) -> str:
 
 
 def edge_risk(
-    a_lat: float,
-    a_lon: float,
-    b_lat: float,
-    b_lon: float,
+    geom: list,
     scored_spots: list[dict],
     dist_fn,
 ) -> tuple[float, list[str]]:
+    """`scored_spots` is expected to be pre-filtered to spots near this edge;
+    the caller owns the spatial lookup, this owns the model."""
     best = 0.0
     names: list[str] = []
     for spot in scored_spots:
         if spot["radius_m"] <= 0:
             continue
-        d = dist_fn(spot["lat"], spot["lon"], (a_lat, a_lon), (b_lat, b_lon))
+        d = dist_fn(spot["lat"], spot["lon"], geom)
         decay = max(0.0, 1.0 - d / spot["radius_m"])
         r = spot["risk"] * decay
         if r > 0.2:

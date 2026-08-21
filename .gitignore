@@ -19,3 +19,8 @@ Thumbs.db
 
 *.log
 .env
+
+data/overpass_tiles/
+data/ncr_roads_raw.json
+data/build_graph.log
+

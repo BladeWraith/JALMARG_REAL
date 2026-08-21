@@ -1,15 +1,53 @@
 from __future__ import annotations
 
+# Tokens that name a road feature or a district rather than a place. Matching on
+# these turns one headline about one chowk into a citywide news boost.
+GENERIC = frozenset(
+    {
+        "delhi",
+        "gurugram",
+        "gurgaon",
+        "noida",
+        "ghaziabad",
+        "faridabad",
+        "greater",
+        "north",
+        "south",
+        "east",
+        "west",
+        "central",
+        "bridge",
+        "chowk",
+        "underpass",
+        "flyover",
+        "tunnel",
+        "border",
+        "market",
+        "sector",
+        "colony",
+        "nagar",
+        "vihar",
+        "garden",
+        "puram",
+        "marg",
+        "road",
+        "roads",
+        "expressway",
+        "stretch",
+        "approach",
+        "extension",
+    }
+)
+
 
 def gazetteer(hotspots: list[dict]) -> list[tuple[str, str]]:
     names: list[tuple[str, str]] = []
     for s in hotspots:
         names.append((s["name"], s["id"]))
-        names.append((s["area"], s["id"]))
         for token in s["name"].replace("/", " ").replace("(", " ").replace(")", " ").split():
-            if len(token) >= 5:
+            if len(token) >= 5 and token.lower() not in GENERIC:
                 names.append((token, s["id"]))
-    # Longer names first so "King's Circle" beats "King"
+    # Longer names first so "Rajpur Road underpass" beats "Rajpur"
     names.sort(key=lambda x: len(x[0]), reverse=True)
     return names
 

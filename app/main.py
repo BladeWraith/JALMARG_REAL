@@ -11,7 +11,7 @@ from app.loaders import STATIC, load_facilities, load_hotspots, load_news
 from app.news import match_news
 from app.rainfall import fetch_rainfall
 from app.risk import hotspot_risk
-from app.routing import facility_access, route, scored_edges, node_records
+from app.routing import facility_access, graph_info, route, scored_edges, node_records
 
 app = FastAPI(title="JalMarg", version="0.1.0")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -23,46 +23,46 @@ NEWS_IDS, NEWS_ANNOTATED = match_news(NEWS, HOTSPOTS)
 
 PRESETS = [
     {
-        "id": "cp_aiims",
-        "label": "Ambulance: Connaught Place → AIIMS",
-        "origin": {"node": "cp"},
+        "id": "nizamuddin_holy_family",
+        "label": "Ambulance: Nizamuddin → Holy Family (Okhla)",
+        "origin": {"node": "nizamuddin"},
+        "dest": {"node": "holy_family"},
+        "story": "50 mm rain. Ashram Chowk and Sarai Kale Khan take out the Ring Road together, and the Modi Mill underpass is gone too. The 4.4 km run becomes 12.5 km back up Bhairon Marg and down through Lajpat Nagar.",
+    },
+    {
+        "id": "lajpat_aiims",
+        "label": "Ambulance: Lajpat Nagar → AIIMS",
+        "origin": {"node": "lajpat"},
         "dest": {"node": "aiims"},
-        "story": "50 mm rain. The AIIMS Ring Road underpass shuts, so the 8 km run down Aurobindo Marg becomes a 17 km loop via India Gate, INA and Dhaula Kuan.",
+        "story": "The AIIMS Ring Road underpass shuts and takes the AIIMS flyover approach with it. 4.3 km becomes 7.1 km over the Barapullah and in through Aurobindo Marg.",
     },
     {
-        "id": "anand_vihar_lnjp",
-        "label": "Ambulance: Anand Vihar → LNJP Hospital",
-        "origin": {"node": "anand_vihar"},
-        "dest": {"node": "lnjp"},
-        "story": "Vikas Marg at Laxmi Nagar and the ITO approach both go under. The dry path leaves Delhi entirely — 9 km becomes 35 km through Indirapuram and Noida.",
-    },
-    {
-        "id": "punjabi_rml",
-        "label": "Ambulance: Punjabi Bagh → RML (cut off)",
-        "origin": {"node": "punjabi_bagh"},
-        "dest": {"node": "rml"},
-        "story": "Club Road and Raja Garden are chronic west-Delhi spots. At 50 mm no dry path remains on this network — that is the point, the desk should say so instead of guessing.",
+        "id": "mg_road_fortis",
+        "label": "Ambulance: MG Road → Fortis Gurugram",
+        "origin": {"node": "mg_road"},
+        "dest": {"node": "fortis_ggm"},
+        "story": "Gurugram's MG Road service lanes flood before anything else. With Mehrauli-Gurgaon Road cut, 3.4 km becomes a 7.0 km loop out to Golf Course Road and back down.",
     },
     {
         "id": "rajpur_lnjp",
         "label": "Ambulance: Rajpur Road → LNJP (cut off)",
         "origin": {"node": "rajpur"},
         "dest": {"node": "lnjp"},
-        "story": "The Civil Lines underpass is the only sane way south from Rajpur Road. When it floods, Hindu Rao's catchment is stranded.",
+        "story": "The Civil Lines underpass is the only sane way south from Rajpur Road. At 50 mm every road out of that junction is inside a flood zone, so the desk says so instead of guessing.",
     },
     {
-        "id": "gurugram_mg",
-        "label": "Ambulance: Cyber Hub → Golf Course Road",
-        "origin": {"node": "cyber_hub"},
-        "dest": {"node": "golf_course"},
-        "story": "MG Road service lanes and IFFCO Chowk flood first in Gurugram. Reroute holds on the NH-48 mainline via Rajiv Chowk.",
+        "id": "raja_garden_rml",
+        "label": "Ambulance: Raja Garden → RML (cut off)",
+        "origin": {"node": "raja_garden"},
+        "dest": {"node": "rml"},
+        "story": "Raja Garden sits where the Ring Road meets Najafgarh Road, and both arms plus the flyover go under. No dry path remains — the honest answer for a west Delhi crew.",
     },
     {
-        "id": "noida_fortis",
-        "label": "Ambulance: Mayur Vihar → Fortis Noida (Sec 62)",
-        "origin": {"node": "mayur_vihar"},
-        "dest": {"node": "noida_62"},
-        "story": "Sector 18 market and the Mahamaya underpass go under. Botanical Garden keeps the link open at a small cost.",
+        "id": "noida_apollo",
+        "label": "Ambulance: Noida Sector 18 → Apollo",
+        "origin": {"node": "noida_18"},
+        "dest": {"node": "apollo"},
+        "story": "Sector 18 and the Mahamaya underpass are both flagged at 50 mm, but Noida's grid has enough parallel roads that the 7.6 km run is unchanged. Push the slider to 80 mm and Sector 18 becomes an island.",
     },
 ]
 
@@ -77,6 +77,7 @@ class RouteRequest(BaseModel):
     origin: Point
     dest: Point
     rain_mm: float = Field(50, ge=0, le=200)
+    prefer: str = Field("balanced", pattern="^(time|safety|balanced)$")
 
 
 def _scenario(rain_mm: float) -> dict:
@@ -87,8 +88,9 @@ def _scenario(rain_mm: float) -> dict:
         "watch": sum(1 for s in scored if s["level"] == "watch"),
         "likely": sum(1 for s in scored if s["level"] == "likely"),
         "blocked": sum(1 for s in scored if s["level"] == "blocked"),
-        "facilities_cut_off": sum(1 for f in facilities if f["status"] == "cut_off"),
+        "facilities_cut_off": sum(1 for f in facilities if f["road_access"] == "cut_off"),
         "facilities_at_risk": sum(1 for f in facilities if f["status"] == "at_risk"),
+        "facilities_site_flooded": sum(1 for f in facilities if f["site_flooded"]),
         "roads_blocked": sum(1 for e in edges if e["blocked"]),
     }
     return {
@@ -98,7 +100,7 @@ def _scenario(rain_mm: float) -> dict:
         "disclaimer": (
             "Known spots compiled from public MCD/NDMC and NCR civic lists plus news archives, for a demo. "
             "Risk is a scoring model (rain × severity × underpass/elevation × news), "
-            "not a hydrology engine. A human decides."
+            "not a hydrology engine. Roads are the OpenStreetMap driveable network. A human decides."
         ),
         "counts": counts,
         "hotspots": scored,
@@ -121,6 +123,7 @@ def meta():
         "city": {"name": "Delhi NCR", "lat": 28.57, "lon": 77.22, "zoom": 11},
         "presets": PRESETS,
         "nodes": node_records(),
+        "graph": graph_info(),
         "news_place_ids": sorted(NEWS_IDS),
     }
 
@@ -138,6 +141,11 @@ def scenario(rain_mm: float = Query(50, ge=0, le=200)):
 @app.post("/api/route")
 def route_api(body: RouteRequest):
     scored = _scenario(body.rain_mm)
-    result = route(body.origin.model_dump(), body.dest.model_dump(), scored["edges"])
+    result = route(
+        body.origin.model_dump(),
+        body.dest.model_dump(),
+        scored["edges"],
+        prefer=body.prefer,
+    )
     result["rain_mm"] = body.rain_mm
     return result

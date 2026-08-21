@@ -7,6 +7,14 @@ const COLORS = {
   safe: "#2fd3c3",
 };
 
+// "Is the site under water" and "can a vehicle still get there" are different
+// questions. The sidebar has to answer both or it reads as a contradiction.
+const ROAD_ACCESS = {
+  clear: "all approach roads open",
+  degraded: "some approach roads flooded",
+  cut_off: "no dry road reaches it",
+};
+
 const map = L.map("map", { zoomControl: true });
 L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
   attribution: "&copy; OpenStreetMap &copy; CARTO",
@@ -26,6 +34,11 @@ let meta = null;
 let clickMode = "origin";
 let origin = null;
 let dest = null;
+let routeResult = null;
+let selectedRouteId = null;
+let prefer = "balanced";
+
+const OPTION_COLORS = ["#2fd3c3", "#7aa2ff", "#e6b325", "#c08bff", "#ff8a4a"];
 
 const rainEl = document.getElementById("rain");
 const rainValue = document.getElementById("rainValue");
@@ -110,7 +123,12 @@ function drawScenario(data) {
       fillColor: "#101418",
       fillOpacity: 1,
       weight: 2,
-    }).bindPopup(`<h3>${f.name}</h3><div>${f.kind} · ${f.status.replace("_", " ")}</div><p>${f.notes}</p>`);
+    }).bindPopup(
+      `<h3>${f.name}</h3><div>${f.kind.replace("_", " ")} · ${f.status_label}</div>
+       <ul><li>Site: ${f.site_flooded ? "inside a flood radius" : "not in a flood radius"}</li>
+       <li>Road access: ${ROAD_ACCESS[f.road_access]} (${f.flooded_approaches}/${f.approach_count} approaches flooded)</li></ul>
+       <p>${f.notes}</p>`
+    );
     marker.addTo(layers.facilities);
   }
 
@@ -118,15 +136,16 @@ function drawScenario(data) {
     <li>Blocked spots <b>${data.counts.blocked}</b></li>
     <li>Likely / watch <b>${data.counts.likely} / ${data.counts.watch}</b></li>
     <li>Roads blocked <b>${data.counts.roads_blocked}</b></li>
-    <li>Facilities cut off <b>${data.counts.facilities_cut_off}</b></li>
-    <li>Facilities at risk <b>${data.counts.facilities_at_risk}</b></li>
+    <li>Facility sites flooded <b>${data.counts.facilities_site_flooded}</b></li>
+    <li>Unreachable by road <b>${data.counts.facilities_cut_off}</b></li>
   `;
 
   const trouble = data.facilities.filter((f) => f.status !== "open");
   facilityList.innerHTML = trouble.length
     ? trouble
         .map(
-          (f) => `<li class="${f.status}"><div class="kind">${f.kind} · ${f.status.replace("_", " ")}</div>${f.name}</li>`
+          (f) =>
+            `<li class="${f.status}"><div class="kind">${f.kind.replace("_", " ")} · ${f.status_label}</div>${f.name}</li>`
         )
         .join("")
     : `<li>None at this rainfall.</li>`;
@@ -165,43 +184,121 @@ async function loadScenario() {
   drawScenario(data);
 }
 
+function roadTypesLine(types) {
+  if (!types) return "";
+  const order = ["highway", "arterial", "local", "other"];
+  const bits = order
+    .filter((k) => types[k])
+    .map((k) => `${types[k]}% ${k}`);
+  return bits.length ? bits.join(" · ") : "";
+}
+
+function drawRouteOptions(result, activeId) {
+  layers.route.clearLayers();
+  const options = result.options || [];
+  if (!options.length && result.naive) {
+    L.polyline(result.naive.coords, {
+      color: COLORS.naive,
+      weight: 4,
+      dashArray: "8 8",
+      opacity: 0.95,
+    }).addTo(layers.route);
+    map.fitBounds(L.polyline(result.naive.coords).getBounds(), { padding: [40, 40] });
+    return;
+  }
+
+  let activeBounds = null;
+  options.forEach((opt, i) => {
+    const selected = opt.id === activeId;
+    const color = selected ? COLORS.safe : OPTION_COLORS[i % OPTION_COLORS.length];
+    const line = L.polyline(opt.coords, {
+      color,
+      weight: selected ? 7 : 3,
+      opacity: selected ? 0.98 : 0.45,
+      dashArray: selected ? null : "6 8",
+    }).addTo(layers.route);
+    if (selected) activeBounds = line.getBounds();
+  });
+  if (activeBounds) map.fitBounds(activeBounds, { padding: [40, 40] });
+}
+
+function renderRouteBox(result) {
+  const options = result.options || [];
+  const head = `<strong>${result.origin_name} → ${result.dest_name}</strong>`;
+
+  if (result.unreachable && !options.some((o) => !o.uses_flooded_roads)) {
+    const floodBits = (result.naive && result.naive.flooded_segments.length)
+      ? result.naive.flooded_segments.join("; ")
+      : "none on shortest path";
+    routeBox.innerHTML = `${head}
+      <div>Fastest known path: ${result.naive.km} km · ${result.naive.minutes} min</div>
+      <div class="bad">Flooded segments: ${floodBits}</div>
+      <div class="bad">No dry path on the available road network. ${result.unreachable_reason || ""}</div>`;
+    return;
+  }
+
+  if (!options.length) {
+    routeBox.innerHTML = `${head}<div class="bad">No route options found.</div>`;
+    return;
+  }
+
+  const cards = options
+    .map((opt, i) => {
+      const selected = opt.id === selectedRouteId;
+      const rec = opt.recommended ? `<span class="rec">Recommended</span>` : "";
+      const wet = opt.uses_flooded_roads ? `<span class="tag bad-tag">uses flooded roads</span>` : `<span class="tag ok-tag">dry</span>`;
+      const types = roadTypesLine(opt.road_types);
+      const via = opt.via && opt.via.length ? `via ${opt.via.slice(0, 3).join(" → ")}` : "";
+      const notes = (opt.safety_notes || []).slice(0, 1).join(" ");
+      return `<button type="button" class="route-opt${selected ? " is-selected" : ""}${opt.recommended ? " is-recommended" : ""}" data-route-id="${opt.id}" style="--opt-accent:${OPTION_COLORS[i % OPTION_COLORS.length]}">
+        <div class="route-opt-top"><span class="route-opt-label">${opt.label}</span>${rec}${wet}</div>
+        <div class="route-opt-metrics">
+          <span>${opt.minutes} min</span>
+          <span>${opt.km} km</span>
+          <span>safety ${opt.safety_score}</span>
+        </div>
+        <div class="route-opt-meta">${types}</div>
+        <div class="route-opt-meta">${via}</div>
+        <div class="route-opt-note">${notes}</div>
+      </button>`;
+    })
+    .join("");
+
+  routeBox.innerHTML = `${head}
+    <p class="route-hint">Prefer: ${result.prefer}. Click a route to select it on the map.</p>
+    <div class="route-opts">${cards}</div>`;
+
+  routeBox.querySelectorAll("[data-route-id]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedRouteId = btn.getAttribute("data-route-id");
+      drawRouteOptions(result, selectedRouteId);
+      renderRouteBox(result);
+    });
+  });
+}
+
 async function computeRoute() {
   if (!origin || !dest) {
     routeBox.innerHTML = "Set origin and destination first.";
     return;
   }
-  routeBox.textContent = "Routing…";
+  routeBox.textContent = "Finding route options…";
   const result = await getJson("/api/route", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ origin, dest, rain_mm: rainMm() }),
+    body: JSON.stringify({ origin, dest, rain_mm: rainMm(), prefer }),
   });
-  layers.route.clearLayers();
   if (result.error) {
+    layers.route.clearLayers();
     routeBox.innerHTML = `<span class="bad">${result.error}</span>`;
     return;
   }
-  if (result.naive) {
-    L.polyline(result.naive.coords, { color: COLORS.naive, weight: 4, dashArray: "8 8", opacity: 0.95 }).addTo(layers.route);
-  }
-  if (result.safe) {
-    L.polyline(result.safe.coords, { color: COLORS.safe, weight: 6, opacity: 0.95 }).addTo(layers.route);
-    map.fitBounds(L.polyline(result.safe.coords).getBounds(), { padding: [40, 40] });
-  }
-  const floodBits = result.naive.flooded_segments.length
-    ? result.naive.flooded_segments.join("; ")
-    : "none on shortest path";
-  if (result.unreachable) {
-    routeBox.innerHTML = `<strong class="bad">${result.origin_name} → ${result.dest_name}</strong>
-      Naive ${result.naive.km} km / ${result.naive.minutes} min crosses: ${floodBits}.
-      <span class="bad">No dry path remains on this demo network.</span>`;
-    return;
-  }
-  routeBox.innerHTML = `<strong>${result.origin_name} → ${result.dest_name}</strong>
-    <div>Naive shortest: ${result.naive.km} km · ${result.naive.minutes} min</div>
-    <div class="bad">Flooded segments: ${floodBits}</div>
-    <div class="ok">Safer: ${result.safe.km} km · ${result.safe.minutes} min
-      ${result.safe.via.length ? " via " + result.safe.via.slice(0, 4).join(" → ") : ""}</div>`;
+  routeResult = result;
+  selectedRouteId = result.recommended_id
+    || (result.options && result.options[0] && result.options[0].id)
+    || null;
+  drawRouteOptions(result, selectedRouteId);
+  renderRouteBox(result);
 }
 
 let rainTimer = null;
@@ -236,6 +333,14 @@ document.getElementById("liveRain").addEventListener("click", async () => {
 
 document.getElementById("routeBtn").addEventListener("click", computeRoute);
 presetEl.addEventListener("change", applyPreset);
+
+document.querySelectorAll("[data-prefer]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    prefer = btn.dataset.prefer;
+    document.querySelectorAll("[data-prefer]").forEach((b) => b.classList.toggle("is-active", b === btn));
+    if (origin && dest) computeRoute();
+  });
+});
 
 map.on("click", (ev) => {
   const pt = { lat: ev.latlng.lat, lon: ev.latlng.lng };

@@ -8,6 +8,7 @@ DELHI = (28.6139, 77.2090)
 OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
 
 
+
 def fetch_rainfall() -> dict:
     params = {
         "latitude": DELHI[0],

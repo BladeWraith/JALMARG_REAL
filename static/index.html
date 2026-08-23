@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="/static/styles.css?v=feat3" />
+  <link rel="stylesheet" href="/static/styles.css?v=feat7" />
 </head>
 <body>
   <a class="skip" href="#mapPanel">Skip to map</a>
@@ -43,19 +43,28 @@
     <aside class="rail" aria-label="Scenario controls">
       <section>
         <h2>Rainfall</h2>
-        <div class="rain-readout">
-          <span id="rainValue">50</span><small>mm in 3 hours</small>
+        <div class="mode-switch" role="group" aria-label="Rainfall source">
+          <button type="button" id="simModeBtn" class="mode-btn is-active" aria-pressed="true">
+            Manual / Simulation
+          </button>
+          <button type="button" id="liveModeBtn" class="mode-btn" aria-pressed="false">
+            Real-Time Weather Monitoring
+          </button>
         </div>
-        <label class="sr" for="rain">Rainfall in millimetres over three hours</label>
-        <input id="rain" type="range" min="0" max="120" step="1" value="50" />
-        <div class="chips" role="group" aria-label="Rainfall presets">
-          <button data-rain="10" type="button" aria-label="Light rain, 10 millimetres">Light 10</button>
-          <button data-rain="25" type="button" aria-label="Heavy rain, 25 millimetres">Heavy 25</button>
-          <button data-rain="50" type="button" aria-label="50 millimetres">50 mm</button>
-          <button data-rain="80" type="button" aria-label="Extreme rain, 80 millimetres">Extreme 80</button>
+        <div id="simControls">
+          <div class="rain-readout">
+            <span id="rainValue">50</span><small>mm in 3 hours</small>
+          </div>
+          <label class="sr" for="rain">Rainfall in millimetres over three hours</label>
+          <input id="rain" type="range" min="0" max="120" step="1" value="50" />
+          <div class="chips" role="group" aria-label="Rainfall presets">
+            <button data-rain="10" type="button" aria-label="Light rain, 10 millimetres">Light 10</button>
+            <button data-rain="25" type="button" aria-label="Heavy rain, 25 millimetres">Heavy 25</button>
+            <button data-rain="50" type="button" aria-label="50 millimetres">50 mm</button>
+            <button data-rain="80" type="button" aria-label="Extreme rain, 80 millimetres">Extreme 80</button>
+          </div>
         </div>
-        <button id="liveRain" class="ghost" type="button">Use live Open-Meteo zones</button>
-        <p id="liveRainNote" class="note">Slider = one test value for the whole NCR. Live zones = different rain per cell. The two modes are never mixed.</p>
+        <p id="liveRainNote" class="note">Manual mode: one test value for all of NCR. Real-Time Weather Monitoring: live rain per zone on the same map and router.</p>
         <div id="weatherPanel" class="weather-panel" hidden>
           <div class="weather-head">
             <span id="weatherMode" class="mode-badge">LIVE</span>
@@ -93,6 +102,7 @@
           <button type="button" class="prefer-btn is-active" data-prefer="balanced">Balanced</button>
           <button type="button" class="prefer-btn" data-prefer="safety">Highest safety</button>
         </div>
+        <p class="note">Same router in both rainfall modes: fastest, dry, safest, balanced, and an alternate.</p>
         <div class="row">
           <button id="routeBtn" class="primary" type="button">Find route options</button>
         </div>
@@ -127,7 +137,7 @@
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="/static/app.js?v=feat3"></script>
+  <script src="/static/app.js?v=feat7"></script>
   <script src="/static/traffic.js?v=feat1"></script>
 </body>
 </html>

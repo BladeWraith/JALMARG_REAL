@@ -413,6 +413,11 @@ def _weather_along(path: list[int], zones: list[dict] | None) -> list[dict]:
                 "name": z["name"],
                 "rain_mm": z.get("rain_mm"),
                 "status": z.get("status", "ok"),
+                "south": z.get("south"),
+                "west": z.get("west"),
+                "north": z.get("north"),
+                "east": z.get("east"),
+                "bounds": z.get("bounds"),
             }
         )
     return out
@@ -427,6 +432,7 @@ def route(
 ) -> dict:
     blocked = _blocked_pairs(edge_scores)
     by_pair = _risk_index(edge_scores)
+    zones_by_id = {z["id"]: z for z in zones} if zones else None
     try:
         o_id, o_d, o_name = _resolve(origin)
         d_id, d_d, d_name = _resolve(dest)
@@ -447,7 +453,6 @@ def route(
         }
 
     dry = _dry_graph(blocked)
-    zones_by_id = {z["id"]: z for z in zones} if zones else None
 
     def w_time(u, v, d):
         return _live_minutes(u, v, d) * _rain_multiplier(u, v, zones_by_id)

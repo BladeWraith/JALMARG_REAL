@@ -41,6 +41,7 @@ let prefer = "balanced";
 let useZones = false;
 let originName = "Origin";
 let destName = "Destination";
+let scenarioData = null;
 
 const originInput = document.getElementById("originInput");
 const destInput = document.getElementById("destInput");
@@ -61,6 +62,9 @@ const presetStory = document.getElementById("presetStory");
 const disclaimer = document.getElementById("disclaimer");
 const updatedAt = document.getElementById("updatedAt");
 const liveRainNote = document.getElementById("liveRainNote");
+const simModeBtn = document.getElementById("simModeBtn");
+const liveModeBtn = document.getElementById("liveModeBtn");
+const simControls = document.getElementById("simControls");
 const weatherPanel = document.getElementById("weatherPanel");
 const weatherList = document.getElementById("weatherList");
 const weatherStamp = document.getElementById("weatherStamp");
@@ -172,30 +176,77 @@ function maxRainDelta(prevFp, zones) {
   return best;
 }
 
+function selectedPathZones() {
+  if (!useZones) return [];
+  const opt = (routeResult && routeResult.options || []).find((o) => o.id === selectedRouteId)
+    || (routeResult && routeResult.options && routeResult.options[0]);
+  const along = (opt && opt.weather_along) || [];
+  if (!along.length) return [];
+  const byId = {};
+  ((scenarioData && scenarioData.zones) || []).forEach((z) => {
+    byId[z.id] = z;
+  });
+  return along.map((a) => Object.assign({}, byId[a.id] || {}, a));
+}
+
 function drawZones(zones) {
   layers.zones.clearLayers();
   if (!useZones) return;
   (zones || []).forEach((z) => {
     const status = z.status || (z.ok ? "ok" : "unavailable");
     const color = zoneColor(z.rain_mm, status);
-    const label = z.rain_mm == null ? "unavailable" : `${z.rain_mm} mm`;
-    L.circle([z.lat, z.lon], {
-      radius: 7000,
-      color,
-      weight: 2,
-      fillColor: color,
-      fillOpacity: 0.12,
-    })
-      .bindPopup(`<b>${z.name}</b><br>${label}<br>status: ${status}`)
+    const mm = z.rain_mm == null ? "unavailable" : `${z.rain_mm} mm`;
+    const bounds = z.bounds || (z.south != null
+      ? [[z.south, z.west], [z.north, z.east]]
+      : null);
+    const layer = bounds
+      ? L.rectangle(bounds, {
+          color,
+          weight: 2,
+          fillColor: color,
+          fillOpacity: 0.22,
+        })
+      : L.circle([z.lat, z.lon], {
+          radius: 4000,
+          color,
+          weight: 2,
+          fillColor: color,
+          fillOpacity: 0.18,
+        });
+    layer
+      .bindTooltip(`<b>${z.name}</b><br>${mm}`, {
+        sticky: true,
+        opacity: 0.95,
+        className: "zone-tip",
+      })
+      .bindPopup(`<b>${z.name}</b><br>${mm}<br>status: ${status}`)
       .addTo(layers.zones);
   });
+}
+
+function drawPathZones() {
+  drawZones(selectedPathZones());
+}
+
+function markRainMode(live) {
+  useZones = Boolean(live);
+  if (simModeBtn) {
+    simModeBtn.classList.toggle("is-active", !useZones);
+    simModeBtn.setAttribute("aria-pressed", useZones ? "false" : "true");
+  }
+  if (liveModeBtn) {
+    liveModeBtn.classList.toggle("is-active", useZones);
+    liveModeBtn.setAttribute("aria-pressed", useZones ? "true" : "false");
+  }
+  if (simControls) simControls.classList.toggle("is-standby", useZones);
 }
 
 function renderWeatherPanel(data) {
   if (!weatherPanel) return;
   if (!useZones) {
     weatherPanel.hidden = true;
-    if (clockLabel) clockLabel.textContent = "scenario";
+    if (clockLabel) clockLabel.textContent = "simulation";
+    markRainMode(false);
     return;
   }
   weatherPanel.hidden = false;
@@ -210,14 +261,18 @@ function renderWeatherPanel(data) {
     weatherStamp.textContent = `${data.zones_source || "Open-Meteo"} · ${fmtTime(when)}`;
   }
   if (clockLabel) clockLabel.textContent = stale ? "stale weather" : "live weather";
+  const pathZones = selectedPathZones();
+  const rows = pathZones.length ? pathZones : [];
   if (weatherList) {
-    weatherList.innerHTML = (data.zones || [])
-      .map((z) => {
-        const status = z.status || (z.ok ? "ok" : "unavailable");
-        const mm = z.rain_mm == null ? "—" : `${z.rain_mm} mm`;
-        return `<li><span class="swatch" style="background:${zoneColor(z.rain_mm, status)}"></span><b>${z.name}</span> ${mm} <small>${status}</small></li>`;
-      })
-      .join("");
+    weatherList.innerHTML = rows.length
+      ? rows
+          .map((z) => {
+            const status = z.status || (z.ok ? "ok" : "unavailable");
+            const mm = z.rain_mm == null ? "—" : `${z.rain_mm} mm`;
+            return `<li><span class="swatch" style="background:${zoneColor(z.rain_mm, status)}"></span><b>${z.name}</span> ${mm} <small>${status}</small></li>`;
+          })
+          .join("")
+      : `<li>Squares appear on the map once a route is found — only cells the path crosses.</li>`;
   }
 }
 
@@ -306,7 +361,8 @@ function drawScenario(data) {
 
   disclaimer.textContent = data.disclaimer;
   updatedAt.textContent = fmtTime(data.updated_at);
-  drawZones(useZones ? data.zones : []);
+  scenarioData = data;
+  drawPathZones();
   renderWeatherPanel(data);
 }
 
@@ -437,6 +493,8 @@ function renderRouteBox(result) {
       selectedRouteId = btn.getAttribute("data-route-id");
       drawRouteOptions(result, selectedRouteId);
       renderRouteBox(result);
+      drawPathZones();
+      renderWeatherPanel(scenarioData || {});
     });
   });
 }
@@ -464,6 +522,8 @@ async function computeRoute() {
   drawRouteOptions(result, selectedRouteId);
   renderRouteBox(result);
   lastRouteSignature = routeSignature(result);
+  drawPathZones();
+  renderWeatherPanel(scenarioData || {});
 }
 
 function stopZonePoll() {
@@ -510,10 +570,38 @@ async function pollLiveWeather() {
   }
 }
 
+async function enableSimulation() {
+  markRainMode(false);
+  stopZonePoll();
+  liveRainNote.textContent = "Manual / Simulation: one rainfall value for all of NCR. Slider and presets are active.";
+  await loadScenario();
+  layers.route.clearLayers();
+}
+
+async function enableLiveWeather() {
+  markRainMode(true);
+  const pack = await getJson("/api/rainfall/zones");
+  const bits = (pack.zones || [])
+    .slice(0, 4)
+    .map((z) => `${z.name} ${z.rain_mm == null ? "?" : z.rain_mm + " mm"}`)
+    .join("; ");
+  if (pack.stale) {
+    liveRainNote.textContent = `Real-Time Weather Monitoring (stale). ${bits}. Missing rain is not treated as 0 mm.`;
+  } else if (!pack.ok) {
+    liveRainNote.textContent = `Real-Time Weather Monitoring unavailable (${pack.source}). Routing treats missing cells as uncertain, not dry.`;
+  } else {
+    liveRainNote.textContent = `Real-Time Weather Monitoring on (${pack.source}). ${bits}. Move the slider to return to simulation.`;
+  }
+  lastZoneFingerprint = zoneFingerprint(pack.zones);
+  await loadScenario();
+  startZonePoll();
+  if (origin && dest) await computeRoute();
+}
+
 let rainTimer = null;
 rainEl.addEventListener("input", () => {
   rainValue.textContent = String(rainMm());
-  useZones = false;
+  markRainMode(false);
   stopZonePoll();
   clearTimeout(rainTimer);
   rainTimer = setTimeout(async () => {
@@ -525,31 +613,12 @@ rainEl.addEventListener("input", () => {
 document.querySelectorAll("[data-rain]").forEach((btn) => {
   btn.addEventListener("click", async () => {
     rainEl.value = btn.dataset.rain;
-    useZones = false;
-    stopZonePoll();
-    await loadScenario();
-    layers.route.clearLayers();
+    await enableSimulation();
   });
 });
 
-document.getElementById("liveRain").addEventListener("click", async () => {
-  const pack = await getJson("/api/rainfall/zones");
-  useZones = true;
-  const bits = (pack.zones || [])
-    .slice(0, 4)
-    .map((z) => `${z.name} ${z.rain_mm == null ? "?" : z.rain_mm + " mm"}`)
-    .join("; ");
-  if (pack.stale) {
-    liveRainNote.textContent = `Using stale zones (${pack.source}). ${bits}. Missing rain is not treated as 0 mm.`;
-  } else if (!pack.ok) {
-    liveRainNote.textContent = `Live weather unavailable (${pack.source}). Routing treats missing cells as uncertain, not dry.`;
-  } else {
-    liveRainNote.textContent = `Live zones (${pack.source}). ${bits}. Slider is a separate simulation mode.`;
-  }
-  lastZoneFingerprint = zoneFingerprint(pack.zones);
-  await loadScenario();
-  startZonePoll();
-});
+if (simModeBtn) simModeBtn.addEventListener("click", enableSimulation);
+if (liveModeBtn) liveModeBtn.addEventListener("click", enableLiveWeather);
 
 document.getElementById("routeBtn").addEventListener("click", computeRoute);
 presetEl.addEventListener("change", applyPreset);

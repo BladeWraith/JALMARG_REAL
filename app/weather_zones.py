@@ -8,26 +8,82 @@ observation is never stored as 0 mm.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from time import sleep
 
 import httpx
 
-from app.geo import haversine_m
+from app.geo import M_PER_DEG_LAT, M_PER_DEG_LON, haversine_m
 from app.rainfall import OPEN_METEO
 
 # Conservative stand-in when live rain is missing/stale. Not dry, not the slider.
 UNCERTAIN_MM = 40.0
 
-ZONES = [
-    {"id": "central", "name": "Central Delhi", "lat": 28.632, "lon": 77.220},
-    {"id": "south", "name": "South Delhi", "lat": 28.535, "lon": 77.215},
-    {"id": "east", "name": "East Delhi", "lat": 28.638, "lon": 77.305},
-    {"id": "west", "name": "West Delhi", "lat": 28.651, "lon": 77.102},
-    {"id": "north", "name": "North Delhi", "lat": 28.715, "lon": 77.185},
-    {"id": "gurugram", "name": "Gurugram", "lat": 28.459, "lon": 77.027},
-    {"id": "noida", "name": "Noida", "lat": 28.574, "lon": 77.325},
-    {"id": "ghaziabad", "name": "Ghaziabad", "lat": 28.670, "lon": 77.420},
-    {"id": "faridabad", "name": "Faridabad", "lat": 28.408, "lon": 77.318},
+# Equal-metre squares covering Delhi NCR. 4 km cells keep rain local to
+# the roads a path actually uses, without going below the weather model's scale.
+SIDE_M = 4000.0
+ROWS = 15
+COLS = 15
+LAT0 = 28.36
+LON0 = 76.88
+DLAT = SIDE_M / M_PER_DEG_LAT
+DLON = SIDE_M / M_PER_DEG_LON
+
+_PLACE_LABELS = [
+    ("gurugram", "Gurugram", 28.459, 77.027),
+    ("faridabad", "Faridabad", 28.408, 77.318),
+    ("south", "South Delhi", 28.535, 77.215),
+    ("noida", "Noida", 28.574, 77.325),
+    ("west", "West Delhi", 28.651, 77.102),
+    ("central", "Central Delhi", 28.632, 77.220),
+    ("east", "East Delhi", 28.638, 77.305),
+    ("north", "North Delhi", 28.715, 77.185),
+    ("ghaziabad", "Ghaziabad", 28.670, 77.420),
 ]
+
+
+def _build_zones() -> list[dict]:
+    cells: list[dict] = []
+    for r in range(ROWS):
+        for c in range(COLS):
+            south = LAT0 + r * DLAT
+            west = LON0 + c * DLON
+            north = south + DLAT
+            east = west + DLON
+            lat = (south + north) / 2
+            lon = (west + east) / 2
+            nearest = min(
+                _PLACE_LABELS,
+                key=lambda p: (lat - p[2]) ** 2 + (lon - p[3]) ** 2,
+            )
+            cells.append(
+                {
+                    "id": f"r{r}c{c}",
+                    "name": nearest[1],
+                    "row": r,
+                    "col": c,
+                    "lat": round(lat, 5),
+                    "lon": round(lon, 5),
+                    "south": round(south, 5),
+                    "west": round(west, 5),
+                    "north": round(north, 5),
+                    "east": round(east, 5),
+                    "bounds": [[round(south, 5), round(west, 5)], [round(north, 5), round(east, 5)]],
+                }
+            )
+    used: set[str] = set()
+    for pid, name, plat, plon in _PLACE_LABELS:
+        for cell in cells:
+            if cell["south"] <= plat < cell["north"] and cell["west"] <= plon < cell["east"]:
+                if pid not in used:
+                    cell["id"] = pid
+                    cell["name"] = name
+                    used.add(pid)
+                break
+    return cells
+
+
+ZONES = _build_zones()
+_ID_BY_RC = {(z["row"], z["col"]): z["id"] for z in ZONES}
 
 _CACHE: dict = {"pack": None}
 
@@ -37,19 +93,19 @@ def reset_cache() -> None:
 
 
 def nearest_zone_id(lat: float, lon: float) -> str:
-    best_id = ZONES[0]["id"]
-    best_d = 1e18
-    for z in ZONES:
-        dlat = lat - z["lat"]
-        dlon = lon - z["lon"]
-        d = dlat * dlat + dlon * dlon
-        if d < best_d:
-            best_id, best_d = z["id"], d
-    return best_id
+    r = int((lat - LAT0) / DLAT)
+    c = int((lon - LON0) / DLON)
+    r = max(0, min(ROWS - 1, r))
+    c = max(0, min(COLS - 1, c))
+    return _ID_BY_RC[(r, c)]
 
 
 def nearest_zone(lat: float, lon: float, zones: list[dict] | None = None) -> dict:
     cells = zones if zones else ZONES
+    zid = nearest_zone_id(lat, lon)
+    hit = next((z for z in cells if z["id"] == zid), None)
+    if hit:
+        return hit
     return min(cells, key=lambda z: haversine_m(lat, lon, z["lat"], z["lon"]))
 
 
@@ -68,50 +124,66 @@ def _parse_block(data: dict) -> tuple[float, float, float]:
     return current, past3, min(suggested, 120.0)
 
 
-def _download_blocks() -> list[dict]:
-    lats = ",".join(str(z["lat"]) for z in ZONES)
-    lons = ",".join(str(z["lon"]) for z in ZONES)
-    params = {
-        "latitude": lats,
-        "longitude": lons,
-        "current": "precipitation,rain",
-        "hourly": "precipitation",
-        "past_hours": 3,
-        "forecast_days": 1,
-        "timezone": "Asia/Kolkata",
-    }
-    with httpx.Client(timeout=12.0) as client:
-        r = client.get(OPEN_METEO, params=params)
-        r.raise_for_status()
-        payload = r.json()
-    return payload if isinstance(payload, list) else [payload]
+def _sample_points() -> list[tuple[float, float]]:
+    """One sample per named place. Open-Meteo rejects a 225-point URL with 429."""
+    return [(lat, lon) for _pid, _name, lat, lon in _PLACE_LABELS]
+
+
+def _download_samples() -> list[dict]:
+    out: list[dict] = []
+    with httpx.Client(timeout=15.0) as client:
+        for lat, lon in _sample_points():
+            params = {
+                "latitude": lat,
+                "longitude": lon,
+                "current": "precipitation,rain",
+                "hourly": "precipitation",
+                "past_hours": 3,
+                "forecast_days": 1,
+                "timezone": "Asia/Kolkata",
+            }
+            r = client.get(OPEN_METEO, params=params)
+            if r.status_code == 429:
+                raise RuntimeError("Open-Meteo hourly limit exceeded")
+            r.raise_for_status()
+            payload = r.json()
+            current, past3, suggested = _parse_block(payload)
+            out.append(
+                {
+                    "lat": lat,
+                    "lon": lon,
+                    "current": current,
+                    "past3": past3,
+                    "suggested": suggested,
+                }
+            )
+    if not out:
+        raise RuntimeError("Open-Meteo rate-limited")
+    return out
 
 
 def fetch_zones() -> dict:
     try:
-        blocks = _download_blocks()
+        samples = _download_samples()
+        if not samples:
+            raise RuntimeError("no weather samples")
         zones = []
-        for i, zone in enumerate(ZONES):
-            current = past3 = suggested = None
-            status = "unavailable"
-            ok = False
-            if i < len(blocks):
-                try:
-                    current, past3, suggested = _parse_block(blocks[i])
-                    status = "ok"
-                    ok = True
-                except Exception:
-                    current = past3 = suggested = None
-                    status = "unavailable"
-                    ok = False
+        for zone in ZONES:
+            nearest = min(
+                samples,
+                key=lambda s: haversine_m(zone["lat"], zone["lon"], s["lat"], s["lon"]),
+            )
+            current = nearest["current"]
+            past3 = nearest["past3"]
+            suggested = nearest["suggested"]
             zones.append(
                 {
                     **zone,
-                    "ok": ok,
-                    "status": status,
-                    "current_mm": None if current is None else round(current, 2),
-                    "past3h_mm": None if past3 is None else round(past3, 2),
-                    "rain_mm": None if suggested is None else round(suggested, 1),
+                    "ok": True,
+                    "status": "ok",
+                    "current_mm": round(current, 2),
+                    "past3h_mm": round(past3, 2),
+                    "rain_mm": round(suggested, 1),
                     "updated_at": datetime.now(timezone.utc).isoformat(),
                 }
             )
@@ -127,10 +199,7 @@ def fetch_zones() -> dict:
     except Exception:
         cached = _CACHE.get("pack")
         if cached and cached.get("zones"):
-            zones = [
-                {**z, "ok": False, "status": "stale"}
-                for z in cached["zones"]
-            ]
+            zones = [{**z, "ok": False, "status": "stale"} for z in cached["zones"]]
             return {
                 "ok": False,
                 "stale": True,
@@ -196,9 +265,3 @@ def rain_reading(lat: float, lon: float, zones: list[dict] | None, default_mm: f
         "status": status,
         "uncertain": status == "stale",
     }
-
-
-reset_cache = reset_cache
-reset_cache = reset_cache
-_download_blocks = _download_blocks
-_download_blocks = _download_blocks

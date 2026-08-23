@@ -5,7 +5,13 @@ def clamp(x: float, lo: float = 0.0, hi: float = 1.0) -> float:
     return max(lo, min(hi, x))
 
 
-def hotspot_risk(spot: dict, rain_mm: float, news_ids: set[str]) -> dict:
+def hotspot_risk(
+    spot: dict,
+    rain_mm: float,
+    news_ids: set[str],
+    zone_name: str | None = None,
+    uncertain: bool = False,
+) -> dict:
     rain_factor = clamp(rain_mm / 80.0)
     severity_factor = spot["severity"] / 5.0
     underpass = 1.28 if spot["is_underpass"] else 1.0
@@ -25,7 +31,16 @@ def hotspot_risk(spot: dict, rain_mm: float, news_ids: set[str]) -> dict:
     reasons.append(f"Historical severity {spot['severity']}/5")
     if spot["relative_elevation_m"] < 0:
         reasons.append(f"Low relative elevation ({spot['relative_elevation_m']:.0f} m)")
-    reasons.append(f"{rain_mm:.0f} mm rain scenario")
+    if uncertain:
+        score = max(score, 0.28)
+        if zone_name:
+            reasons.append(f"Uncertain rain in {zone_name} — not treated as dry")
+        else:
+            reasons.append("Live rain missing or stale — not treated as dry")
+    elif zone_name:
+        reasons.append(f"{rain_mm:.0f} mm rain in {zone_name}")
+    else:
+        reasons.append(f"{rain_mm:.0f} mm rain scenario")
     if spot["id"] in news_ids:
         reasons.append("Named in recent monsoon coverage")
 
@@ -37,6 +52,9 @@ def hotspot_risk(spot: dict, rain_mm: float, news_ids: set[str]) -> dict:
         "level": _level(score),
         "reasons": reasons,
         "news_mentioned": spot["id"] in news_ids,
+        "zone_name": zone_name,
+        "local_rain_mm": round(rain_mm, 1),
+        "rain_uncertain": uncertain,
     }
 
 

@@ -1,5 +1,5 @@
 :root {
-  color-scheme: dark;
+  color-scheme: dark light;
 
   --bg: #101418;
   --rail: #161b22;
@@ -74,6 +74,17 @@ body {
   border-bottom: 1px solid var(--line);
   background: var(--head);
 }
+.header-actions { display: flex; align-items: center; gap: 10px; }
+.theme-toggle {
+  width: 36px; height: 36px; padding: 0;
+  display: grid; place-items: center;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  cursor: pointer;
+}
+.theme-icon::before { content: "\263E"; font-size: 18px; line-height: 1; }
+.theme-toggle.is-light .theme-icon::before { content: "\2600"; }
 .brand { display: flex; gap: 12px; align-items: center; min-width: 0; }
 .mark {
   flex: 0 0 auto;
@@ -274,6 +285,33 @@ input[type="range"]:focus-visible { outline-offset: 3px; }
 }
 
 .ghost { width: 100%; margin-top: 9px; }
+
+.mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.mode-btn {
+  width: 100%;
+  font-size: 12px;
+  line-height: 1.3;
+  padding: 8px 8px;
+  text-align: center;
+}
+.mode-btn.is-active {
+  background: var(--safe);
+  color: #04221f;
+  border-color: var(--safe);
+  font-weight: 600;
+}
+#simControls.is-standby {
+  opacity: 0.55;
+}
+#simControls.is-standby input,
+#simControls.is-standby button {
+  cursor: pointer;
+}
 
 .rail .primary {
   width: 100%;
@@ -733,4 +771,94 @@ main:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
   .brand p { display: none; }
   .clock { font-size: 11px; }
   .legend { font-size: 11px; padding: 7px 9px; gap: 8px 11px; }
+}
+
+.place-fields { display: flex; flex-direction: column; gap: 8px; margin: 0 0 10px; }
+.place-field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.place-label-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.place-field input[type="search"] {
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+}
+.location-button {
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 11px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.location-status { min-height: 1.2em; margin: 4px 0 0; font-size: 11px; color: var(--muted); }
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f6f8;
+  --rail: #eef1f5;
+  --ink: #121820;
+  --muted: #5b6776;
+  --line: #cfd6de;
+  --paper: #ffffff;
+  --head: #f7f8fa;
+  --paper-hi: #ffffff;
+  --well: #dce3ea;
+  --scroll: #9aa8b6;
+  --focus: #0a7a73;
+}
+html[data-theme="light"] body,
+html[data-theme="light"] .top,
+html[data-theme="light"] .rail,
+html[data-theme="light"] .legend,
+html[data-theme="light"] .route-box {
+  color: var(--ink);
+}
+html[data-theme="light"] #map,
+html[data-theme="light"] .leaflet-container {
+  background: #d9e1e8;
+}
+html[data-theme="light"] .leaflet-popup-content-wrapper,
+html[data-theme="light"] .leaflet-popup-tip {
+  background: var(--paper);
+  color: var(--ink);
+}
+html[data-theme="light"] .chips,
+html[data-theme="light"] .prefer {
+  background: rgba(15, 21, 36, 0.045);
+}
+html[data-theme="light"] .leaflet-control-attribution {
+  background: rgba(255, 255, 255, 0.82);
+}
+html[data-theme="light"] .rail button:active { background: #e6ebf0; }
+
+.weather-panel,
+.weather-panel {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.weather-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.mode-badge {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+  color: var(--safe);
+}
+.mode-badge.is-stale { color: var(--watch); }
+.mode-badge.is-bad { color: var(--flood); }
+.weather-stamp { font-size: 11px; color: var(--muted); }
+.weather-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.weather-list li { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.weather-list .swatch { width: 8px; height: 8px; flex: 0 0 auto; }
+.weather-list small { color: var(--muted); margin-left: auto; }
+.reroute-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--watch);
+}
+.zone-tip {
+  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+  font-size: 12px;
 }

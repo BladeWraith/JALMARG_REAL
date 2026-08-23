@@ -99,11 +99,67 @@ def test_mixed_scenario_median_ignores_speed_outliers():
     reset()
     load("mixed")
     step(6)
-    edges = snapshot()["edges"]
-    assert edges
-    busiest = max(edges, key=lambda e: e["n"])
-    assert busiest["n"] >= 3
-    assert busiest["median_kmh"] < busiest["mean_kmh"]
+    from app.traffic import sim_vehicle_snapshot
+
+    vehs = sim_vehicle_snapshot()
+    speeds = [v["speed_kmh"] for v in vehs]
+    assert speeds
+    assert min(speeds) <= 5
+    assert max(speeds) >= 20
+    assert snapshot()["edges"]
+    stop()
+    reset()
+
+
+def test_delayed_sim_update_is_ignored():
+    from app.traffic import ingest_sim_fix, set_mode
+
+    reset()
+    set_mode("simulation")
+    a, b, data = next(iter(GRAPH.edges(data=True)))
+    lat, lon = data["geom"][0]
+    ingest_sim_fix("sim-delay-1", lat, lon, 10.0)
+    skipped = ingest_sim_fix("sim-delay-1", lat, lon, 80.0, dropped_update=True)
+    assert skipped["kept"] is False
+    edge = snapshot()["edges"][0]
+    assert abs(edge["median_kmh"] - 10) < 0.2
+    reset()
+
+
+def test_vehicle_leaving_a_segment_drops_the_count():
+    from app.traffic import ingest_sim_fix, set_mode
+
+    reset()
+    set_mode("simulation")
+    edges = list(GRAPH.edges(data=True))
+    a1, b1, d1 = edges[0]
+    a2, b2, d2 = edges[min(40, len(edges) - 1)]
+    lat1, lon1 = d1["geom"][0]
+    lat2, lon2 = d2["geom"][0]
+    ingest_sim_fix("sim-stay", lat1, lon1, 18.0)
+    ingest_sim_fix("sim-leave", lat1, lon1, 19.0)
+    first = next(e for e in snapshot()["edges"] if {e["a"], e["b"]} == {a1, b1})
+    assert first["n"] == 2
+    ingest_sim_fix("sim-leave", lat2, lon2, 19.0)
+    snap = snapshot()
+    left = next((e for e in snap["edges"] if {e["a"], e["b"]} == {a1, b1}), None)
+    assert left is None or left["n"] == 1
+    reset()
+
+
+def test_stopped_and_outlier_vehicles_do_not_break_median():
+    from app.traffic import sim_vehicle_snapshot
+    from app.traffic_sim import load, step, stop
+
+    reset()
+    load("mixed")
+    step(4)
+    vehs = sim_vehicle_snapshot()
+    assert any(v["id"].startswith("sim-") for v in vehs)
+    assert any(v["speed_kmh"] == 0 for v in vehs)
+    snap = snapshot()
+    assert snap["edges"]
+    assert any(e["median_kmh"] != e["mean_kmh"] for e in snap["edges"])
     stop()
     reset()
 

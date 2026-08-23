@@ -17,9 +17,13 @@ from app.traffic import SIM, ingest_sim_fix, reset as traffic_reset, set_mode
 
 DT_S = 1.0
 
+# ~3 km around Rajiv Chowk: Inner/Outer Circle, radials, Mandi House, ITO fringe.
+CP = (28.6315, 77.2167)
+CP_RADIUS_M = 3200.0
+
 SCENARIOS: dict[str, dict] = {
     "clear": {
-        "n": 8,
+        "n": 28,
         "speed": (24.0, 30.0),
         "stop_p": 0.0,
         "drop_p": 0.03,
@@ -28,31 +32,31 @@ SCENARIOS: dict[str, dict] = {
         "stopped": 0,
     },
     "moderate": {
-        "n": 22,
+        "n": 60,
         "speed": (12.0, 20.0),
         "stop_p": 0.06,
         "drop_p": 0.08,
         "noise_m": 12.0,
         "outliers": 0,
-        "stopped": 1,
+        "stopped": 3,
     },
     "heavy": {
-        "n": 40,
+        "n": 110,
         "speed": (3.0, 10.0),
         "stop_p": 0.22,
         "drop_p": 0.12,
         "noise_m": 16.0,
         "outliers": 0,
-        "stopped": 6,
+        "stopped": 14,
     },
     "mixed": {
-        "n": 24,
+        "n": 70,
         "speed": (10.0, 26.0),
         "stop_p": 0.12,
         "drop_p": 0.1,
         "noise_m": 20.0,
-        "outliers": 3,
-        "stopped": 4,
+        "outliers": 6,
+        "stopped": 8,
     },
 }
 
@@ -91,31 +95,22 @@ def _heading(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return (math.degrees(math.atan2(dx, dy)) + 360.0) % 360.0
 
 
-def _corridor(n_nodes: int = 28) -> list[int]:
-    """A walk of longer edges near Connaught Place so vehicles stay on-screen."""
+def _cp_geoms() -> list[list]:
+    """Driveable edges within ~3 km of Connaught Place (circle + radials)."""
     GRAPH = _graph()
-    target = (28.632, 77.220)
-    start = min(
-        GRAPH.nodes,
-        key=lambda nid: haversine_m(target[0], target[1], GRAPH.nodes[nid]["lat"], GRAPH.nodes[nid]["lon"]),
-    )
-    path = [start]
-    seen = {start}
-    cur = start
-    for _ in range(n_nodes - 1):
-        nbrs = sorted(
-            (n for n in GRAPH.neighbors(cur) if n not in seen),
-            key=lambda n: -GRAPH.edges[cur, n]["metres"],
-        )
-        if not nbrs:
-            nbrs = [n for n in GRAPH.neighbors(cur) if n != path[-2]] if len(path) > 1 else list(GRAPH.neighbors(cur))
-        if not nbrs:
-            break
-        nxt = nbrs[0]
-        path.append(nxt)
-        seen.add(nxt)
-        cur = nxt
-    return path if len(path) >= 3 else list(GRAPH.nodes())[:8]
+    geoms: list[list] = []
+    for u, v, data in GRAPH.edges(data=True):
+        nu, nv = GRAPH.nodes[u], GRAPH.nodes[v]
+        mid_lat = (nu["lat"] + nv["lat"]) / 2
+        mid_lon = (nu["lon"] + nv["lon"]) / 2
+        if haversine_m(CP[0], CP[1], mid_lat, mid_lon) > CP_RADIUS_M:
+            continue
+        if data.get("metres", 0) < 80:
+            continue
+        geom = data.get("geom") or []
+        if len(geom) >= 2:
+            geoms.append(geom)
+    return geoms
 
 
 def _jitter(lat: float, lon: float, metres: float, rng: random.Random) -> tuple[float, float]:
@@ -172,10 +167,9 @@ def _full_geom(nodes: list[int]) -> list[tuple[float, float]]:
 
 def _spawn(scenario: str) -> Simulator:
     cfg = SCENARIOS[scenario]
-    nodes = _corridor()
-    geom = _full_geom(nodes)
-    total = _geom_len(geom)
-    GRAPH = _graph()
+    geoms = _cp_geoms()
+    if not geoms:
+        geoms = [data["geom"] for _, _, data in list(_graph().edges(data=True))[:40] if len(data.get("geom") or []) >= 2]
     lo, hi = cfg["speed"]
     vehicles: list[Vehicle] = []
     n = cfg["n"]
@@ -191,6 +185,8 @@ def _spawn(scenario: str) -> Simulator:
             cruise = lo
         else:
             cruise = _rng.uniform(lo, hi)
+        geom = geoms[i % len(geoms)]
+        total = _geom_len(geom)
         vehicles.append(
             Vehicle(
                 vid=f"sim-{i:03d}",
@@ -203,7 +199,7 @@ def _spawn(scenario: str) -> Simulator:
                 role=role,
             )
         )
-    return Simulator(scenario=scenario, vehicles=vehicles, path_nodes=nodes, running=True)
+    return Simulator(scenario=scenario, vehicles=vehicles, path_nodes=[], running=True)
 
 
 def _tick_vehicle(v: Vehicle, cfg: dict, now: float) -> None:
@@ -273,7 +269,9 @@ def start(scenario: str = "moderate") -> dict:
     _stop.clear()
     _thread = threading.Thread(target=_loop, name="traffic-sim", daemon=True)
     _thread.start()
-    return status()
+    info = status()
+    info["ok"] = True
+    return info
 
 
 def step(ticks: int = 1) -> dict:

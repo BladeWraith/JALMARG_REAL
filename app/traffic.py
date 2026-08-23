@@ -254,21 +254,29 @@ def snapshot(max_edges: int = 400) -> dict:
                 continue
             median = statistics.median(speeds)
             geom = GRAPH.edges[a, b]["geom"]
+            n = len(speeds)
+            mean = round(statistics.fmean(speeds), 1)
+            coords = [[lat, lon] for lat, lon in geom]
             items.append(
                 {
                     "a": a,
                     "b": b,
                     "name": GRAPH.edges[a, b]["name"],
-                    "n": len(speeds),
+                    "n": n,
                     "median_kmh": round(median, 1),
-                    "mean_kmh": round(statistics.fmean(speeds), 1),
+                    "mean_kmh": mean,
                     "level": classify(median, CITY_KMH),
-                    "coords": [[lat, lon] for lat, lon in geom],
+                    "coords": coords,
+                    "n": n,
+                    "median_kmh": round(median, 1),
+                    "mean_kmh": mean,
+                    "coords": coords,
                 }
             )
 
     items.sort(key=lambda e: (-e["n"], e["median_kmh"]))
     items = items[:max_edges]
+    n_samples = sum(e["n"] for e in items)
     return {
         "mode": mode,
         "source": mode,
@@ -276,13 +284,15 @@ def snapshot(max_edges: int = 400) -> dict:
         "ttl_s": TTL_S,
         "free_flow_kmh": CITY_KMH,
         "edge_count": len(items),
-        "sample_count": (n_samples := sum(e["n"] for e in items)),
+        "sample_count": n_samples,
         "sample_count": n_samples,
         "vehicle_count": vehicle_count,
         "sample_count": n_samples,
         "edges": items,
+        "dev_only": mode == SIM,
+        "store": mode,
         "privacy": (
-            "simulation: labelled test vehicles, not real users"
+            "simulation: labelled test vehicles, not real users — never mixed with live GPS"
             if mode == SIM
             else "live fixes are snapped to an edge then discarded; only median speed is stored"
         ),

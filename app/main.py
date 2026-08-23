@@ -149,3 +149,99 @@ def route_api(body: RouteRequest):
     )
     result["rain_mm"] = body.rain_mm
     return result
+
+
+class TrafficFix(BaseModel):
+    lat: float
+    lon: float
+    speed_kmh: float | None = None
+
+
+class TrafficPing(BaseModel):
+    lat: float | None = None
+    lon: float | None = None
+    speed_kmh: float | None = None
+    fixes: list[TrafficFix] | None = None
+
+
+@app.post("/api/traffic/ping")
+def traffic_ping(body: TrafficPing):
+    from app.traffic import ingest_fix, ingest_fixes
+
+    if body.fixes:
+        return ingest_fixes([f.model_dump() for f in body.fixes])
+    if body.lat is None or body.lon is None:
+        return {"kept": 0, "dropped": 1}
+    result = ingest_fix(body.lat, body.lon, body.speed_kmh)
+    return {"kept": int(result["kept"]), "dropped": int(not result["kept"])}
+
+
+@app.get("/api/traffic")
+def traffic_get():
+    from app.traffic import snapshot
+
+    return snapshot()
+
+
+@app.post("/api/traffic/simulate")
+def traffic_simulate(n: int = Query(280, ge=1, le=2000)):
+    """One-shot seed into the simulation store (not live GPS). Prefer /api/traffic/sim/start."""
+    from app.traffic import simulate
+
+    return simulate(n)
+
+
+class TrafficMode(BaseModel):
+    mode: str = Field(pattern="^(live|simulation)$")
+
+
+class SimStart(BaseModel):
+    scenario: str = "moderate"
+
+
+@app.get("/api/traffic/mode")
+def traffic_mode_get():
+    from app.traffic import get_mode
+
+    return {"mode": get_mode()}
+
+
+@app.post("/api/traffic/mode")
+def traffic_mode_set(body: TrafficMode):
+    from app.traffic import set_mode
+    from app.traffic_sim import stop as sim_stop
+
+    if body.mode == "live":
+        sim_stop()
+    return {"mode": set_mode(body.mode)}
+
+
+@app.post("/api/traffic/sim/start")
+def traffic_sim_start(body: SimStart = SimStart()):
+    from app.traffic_sim import SCENARIOS, start
+
+    scenario = body.scenario
+    if scenario not in SCENARIOS:
+        return {"error": f"unknown scenario {scenario}", "scenarios": list(SCENARIOS)}
+    return start(scenario)
+
+
+@app.post("/api/traffic/sim/stop")
+def traffic_sim_stop():
+    from app.traffic_sim import stop
+
+    return stop()
+
+
+@app.get("/api/traffic/sim/status")
+def traffic_sim_status():
+    from app.traffic_sim import status
+
+    return status()
+
+
+@app.get("/api/traffic/sim/vehicles")
+def traffic_sim_vehicles():
+    from app.traffic import get_mode, sim_vehicle_snapshot
+
+    return {"mode": get_mode(), "vehicles": sim_vehicle_snapshot()}

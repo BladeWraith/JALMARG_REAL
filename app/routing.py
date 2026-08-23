@@ -134,6 +134,13 @@ def snap(lat: float, lon: float) -> tuple[int, float]:
     return NODE_GRID.nearest(lat, lon)
 
 
+def _edge_minutes(u: int, v: int, d: dict) -> float:
+    """Free-flow minutes unless Feature 1 has a live median for this edge."""
+    from app.traffic import live_minutes
+
+    return live_minutes(u, v, d)
+
+
 def _place_label(lat: float, lon: float) -> str:
     best = min(
         (
@@ -254,7 +261,7 @@ def _path_payload(
     for u, v in zip(path, path[1:]):
         e = g.edges[u, v]
         metres += e["metres"]
-        minutes += e["minutes"]
+        minutes += _edge_minutes(u, v, e)
         bucket = _ROAD_TYPE_BUCKET.get(e.get("klass", ""), "other")
         type_m[bucket] = type_m.get(bucket, 0.0) + e["metres"]
         seg = _edge_coords(g, u, v)
@@ -391,7 +398,7 @@ def route(origin: dict, dest: dict, edge_scores: list[dict], prefer: str = "bala
     dry = _dry_graph(blocked)
 
     def w_time(u, v, d):
-        return d["minutes"]
+        return _edge_minutes(u, v, d)
 
     def w_length(u, v, d):
         return d["metres"]
@@ -405,7 +412,7 @@ def route(origin: dict, dest: dict, edge_scores: list[dict], prefer: str = "bala
     def w_balanced(u, v, d):
         scored = by_pair.get(frozenset((u, v)))
         risk = float(scored["risk"]) if scored else 0.0
-        return d["minutes"] * (1.0 + 3.0 * risk)
+        return _edge_minutes(u, v, d) * (1.0 + 3.0 * risk)
 
     candidates: list[tuple[str, str, nx.Graph, object]] = [
         ("fastest", "Shortest travel time", GRAPH, w_time),

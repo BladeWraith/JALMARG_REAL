@@ -29,6 +29,7 @@ const layers = {
   route: L.layerGroup().addTo(map),
   picks: L.layerGroup().addTo(map),
 };
+window.JalMarg = Object.assign(window.JalMarg || {}, { map, layers });
 
 let meta = null;
 let clickMode = "origin";

@@ -3,14 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="color-scheme" content="dark" />
+  <meta name="color-scheme" content="dark light" />
   <meta name="theme-color" content="#12171e" />
+  <script>
+    document.documentElement.dataset.theme = localStorage.getItem("jalMargTheme") || "dark";
+  </script>
   <title>JalMarg — Delhi NCR monsoon desk</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=feat3" />
 </head>
 <body>
   <a class="skip" href="#mapPanel">Skip to map</a>
@@ -23,10 +26,16 @@
         <p>Delhi NCR waterlogging &amp; emergency access · demo</p>
       </div>
     </div>
-    <div class="clock">
-      <span id="liveDot" class="dot" aria-hidden="true"></span>
-      <span id="clockLabel">scenario</span>
-      <strong id="updatedAt">—</strong>
+    <div class="header-actions">
+      <div class="clock">
+        <span id="liveDot" class="dot" aria-hidden="true"></span>
+        <span id="clockLabel">scenario</span>
+        <strong id="updatedAt">—</strong>
+      </div>
+      <button id="themeToggle" class="theme-toggle" type="button" aria-label="Switch to light mode"
+        title="Switch to light mode">
+        <span class="theme-icon" aria-hidden="true"></span>
+      </button>
     </div>
   </header>
 
@@ -45,12 +54,38 @@
           <button data-rain="50" type="button" aria-label="50 millimetres">50 mm</button>
           <button data-rain="80" type="button" aria-label="Extreme rain, 80 millimetres">Extreme 80</button>
         </div>
-        <button id="liveRain" class="ghost" type="button">Use live Open-Meteo</button>
-        <p id="liveRainNote" class="note">Live rain is usually low outside a storm. Use 50 mm for the pitch.</p>
+        <button id="liveRain" class="ghost" type="button">Use live Open-Meteo zones</button>
+        <p id="liveRainNote" class="note">Slider = one test value for the whole NCR. Live zones = different rain per cell. The two modes are never mixed.</p>
+        <div id="weatherPanel" class="weather-panel" hidden>
+          <div class="weather-head">
+            <span id="weatherMode" class="mode-badge">LIVE</span>
+            <span id="weatherStamp" class="weather-stamp"></span>
+          </div>
+          <ul id="weatherList" class="weather-list"></ul>
+        </div>
+        <p id="rerouteNote" class="reroute-note" hidden></p>
       </section>
 
       <section class="sect-route">
         <h2>Ambulance path</h2>
+        <div class="place-fields">
+          <div class="place-field">
+            <div class="place-label-row">
+              <label for="originInput">From</label>
+              <button id="liveLocation" class="location-button" type="button" aria-label="Use my live location"
+                title="Use my live location">GPS</button>
+            </div>
+            <input id="originInput" list="placeOptions" type="search" placeholder="Search or pick a landmark"
+              autocomplete="off" />
+            <p id="locationStatus" class="location-status" role="status" aria-live="polite"></p>
+          </div>
+          <div class="place-field">
+            <label for="destInput">To</label>
+            <input id="destInput" list="placeOptions" type="search" placeholder="Search destination"
+              autocomplete="off" />
+          </div>
+          <datalist id="placeOptions"></datalist>
+        </div>
         <label class="sr" for="preset">Ambulance scenario preset</label>
         <select id="preset"></select>
         <div class="prefer" role="group" aria-label="Route preference">
@@ -63,7 +98,7 @@
         </div>
         <div id="routeBox" class="route-box" role="status" aria-live="polite" aria-atomic="true"></div>
         <p class="note" id="presetStory"></p>
-        <p class="note">Or click the map: first click origin, second click destination. Then pick a route from the list.</p>
+        <p class="note">Search, use GPS for From, pick a Delhi NCR suggestion, or click the map (origin then destination).</p>
       </section>
 
       <section>
@@ -92,7 +127,7 @@
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="/static/app.js?v=feat1"></script>
+  <script src="/static/app.js?v=feat3"></script>
   <script src="/static/traffic.js?v=feat1"></script>
 </body>
 </html>

@@ -7,6 +7,7 @@ import networkx as nx
 from app.geo import GridIndex, densify, haversine_m, min_dist_to_path_m
 from app.graph_data import LANDMARKS, load_osm
 from app.risk import _level, clamp, edge_risk
+from app.weather_zones import UNCERTAIN_MM, nearest_zone_id
 
 CITY_KMH = 28.0
 BLOCK_AT = 0.55
@@ -59,6 +60,10 @@ def build_graph() -> nx.Graph:
 
 GRAPH = build_graph()
 EDGE_KEYS: list[tuple[int, int]] = list(GRAPH.edges())
+for _nid, _data in GRAPH.nodes(data=True):
+    zid = nearest_zone_id(_data["lat"], _data["lon"])
+    _data["zone_id"] = zid
+    _data["zone_id"] = zid
 
 
 def _routable(nid: int) -> bool:
@@ -372,7 +377,54 @@ def _resolve(point: dict) -> tuple[int, float, str]:
     return nid, dist, _place_label(lat, lon)
 
 
-def route(origin: dict, dest: dict, edge_scores: list[dict], prefer: str = "balanced") -> dict:
+def _rain_multiplier(u: int, v: int, zones_by_id: dict[str, dict] | None) -> float:
+    if not zones_by_id:
+        return 1.0
+    zid = GRAPH.nodes[u].get("zone_id") or GRAPH.nodes[u].get("zone_id")
+    z = zones_by_id.get(zid) or {}
+    mm = z.get("rain_mm")
+    status = z.get("status") or ("ok" if z.get("ok") else "unavailable")
+    uncertain = mm is None or status in {"unavailable", "stale"}
+    if mm is None:
+        mm = UNCERTAIN_MM
+    extra = 1.0 + 0.5 * clamp(float(mm) / 80.0)
+    if uncertain:
+        extra += 0.12
+    return extra
+
+
+def _weather_along(path: list[int], zones: list[dict] | None) -> list[dict]:
+    if not zones:
+        return []
+    by_id = {z["id"]: z for z in zones}
+    out: list[dict] = []
+    last = None
+    for nid in path:
+        zid = GRAPH.nodes[nid].get("zone_id") or GRAPH.nodes[nid].get("zone_id")
+        if zid == last:
+            continue
+        last = zid
+        z = by_id.get(zid)
+        if not z:
+            continue
+        out.append(
+            {
+                "id": z["id"],
+                "name": z["name"],
+                "rain_mm": z.get("rain_mm"),
+                "status": z.get("status", "ok"),
+            }
+        )
+    return out
+
+
+def route(
+    origin: dict,
+    dest: dict,
+    edge_scores: list[dict],
+    prefer: str = "balanced",
+    zones: list[dict] | None = None,
+) -> dict:
     blocked = _blocked_pairs(edge_scores)
     by_pair = _risk_index(edge_scores)
     try:
@@ -395,23 +447,24 @@ def route(origin: dict, dest: dict, edge_scores: list[dict], prefer: str = "bala
         }
 
     dry = _dry_graph(blocked)
+    zones_by_id = {z["id"]: z for z in zones} if zones else None
 
     def w_time(u, v, d):
-        return _live_minutes(u, v, d)
+        return _live_minutes(u, v, d) * _rain_multiplier(u, v, zones_by_id)
 
     def w_length(u, v, d):
-        return d["metres"]
+        return d["metres"] * _rain_multiplier(u, v, zones_by_id)
 
     def w_safety(u, v, d):
         scored = by_pair.get(frozenset((u, v)))
         risk = float(scored["risk"]) if scored else 0.0
         # Soft penalty on watch/likely; blocked edges are already absent from dry.
-        return d["metres"] * (1.0 + 6.0 * risk)
+        return d["metres"] * (1.0 + 6.0 * risk) * _rain_multiplier(u, v, zones_by_id)
 
     def w_balanced(u, v, d):
         scored = by_pair.get(frozenset((u, v)))
         risk = float(scored["risk"]) if scored else 0.0
-        return _live_minutes(u, v, d) * (1.0 + 3.0 * risk)
+        return _live_minutes(u, v, d) * (1.0 + 3.0 * risk) * _rain_multiplier(u, v, zones_by_id)
 
     candidates: list[tuple[str, str, nx.Graph, object]] = [
         ("fastest", "Shortest travel time", GRAPH, w_time),
@@ -439,6 +492,7 @@ def route(origin: dict, dest: dict, edge_scores: list[dict], prefer: str = "bala
                 "label": label,
                 "objective": oid,
                 **payload,
+                "weather_along": _weather_along(path, zones),
             }
         )
         return path

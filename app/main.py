@@ -9,9 +9,11 @@ from pydantic import BaseModel, Field
 
 from app.loaders import STATIC, load_facilities, load_hotspots, load_news
 from app.news import match_news
+from app.places import geocode, reverse_geocode
 from app.rainfall import fetch_rainfall
 from app.risk import hotspot_risk
 from app.routing import facility_access, graph_info, route, scored_edges, node_records
+from app.weather_zones import fetch_zones, fingerprint, rain_reading
 
 app = FastAPI(title="JalMarg", version="0.1.0")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -78,10 +80,27 @@ class RouteRequest(BaseModel):
     dest: Point
     rain_mm: float = Field(50, ge=0, le=200)
     prefer: str = Field("balanced", pattern="^(time|safety|balanced)$")
+    use_zones: bool = False
 
 
-def _scenario(rain_mm: float) -> dict:
-    scored = [hotspot_risk(s, rain_mm, NEWS_IDS) for s in HOTSPOTS]
+def _scenario(rain_mm: float, use_zones: bool = False) -> dict:
+    zone_pack = fetch_zones() if use_zones else None
+    zones = (zone_pack or {}).get("zones") if use_zones else None
+    scored = []
+    for s in HOTSPOTS:
+        if use_zones:
+            reading = rain_reading(s["lat"], s["lon"], zones, rain_mm)
+            scored.append(
+                hotspot_risk(
+                    s,
+                    reading["rain_mm"],
+                    NEWS_IDS,
+                    zone_name=reading["zone_name"],
+                    uncertain=reading["uncertain"],
+                )
+            )
+        else:
+            scored.append(hotspot_risk(s, rain_mm, NEWS_IDS))
     edges = scored_edges(scored)
     facilities = facility_access(FACILITIES, scored, edges)
     counts = {
@@ -107,6 +126,14 @@ def _scenario(rain_mm: float) -> dict:
         "edges": edges,
         "facilities": facilities,
         "news": NEWS_ANNOTATED,
+        "use_zones": bool(use_zones),
+        "zones": zones or [],
+        "rain_mode": "zones" if use_zones else "slider",
+        "zones_ok": None if not zone_pack else zone_pack.get("ok"),
+        "zones_stale": bool(zone_pack.get("stale")) if zone_pack else False,
+        "zones_source": None if not zone_pack else zone_pack.get("source"),
+        "zones_fetched_at": None if not zone_pack else zone_pack.get("fetched_at"),
+        "zones_fingerprint": fingerprint(zones) if zones else None,
     }
 
 
@@ -134,21 +161,43 @@ def rainfall():
 
 
 @app.get("/api/scenario")
-def scenario(rain_mm: float = Query(50, ge=0, le=200)):
-    return _scenario(rain_mm)
+def scenario(
+    rain_mm: float = Query(50, ge=0, le=200),
+    use_zones: bool = Query(False),
+):
+    return _scenario(rain_mm, use_zones=use_zones)
 
 
 @app.post("/api/route")
 def route_api(body: RouteRequest):
-    scored = _scenario(body.rain_mm)
+    scored = _scenario(body.rain_mm, use_zones=body.use_zones)
     result = route(
         body.origin.model_dump(),
         body.dest.model_dump(),
         scored["edges"],
         prefer=body.prefer,
+        zones=scored["zones"] if body.use_zones else None,
     )
     result["rain_mm"] = body.rain_mm
+    result["use_zones"] = body.use_zones
+    result["rain_mode"] = scored["rain_mode"]
+    result["zones_fingerprint"] = scored.get("zones_fingerprint")
     return result
+
+
+@app.get("/api/geocode")
+def geocode_api(q: str = Query("", min_length=0), limit: int = Query(6, ge=1, le=8)):
+    return {"ok": True, "results": geocode(q, limit)}
+
+
+@app.get("/api/reverse")
+def reverse_api(lat: float = Query(...), lon: float = Query(...)):
+    return {"ok": True, "name": reverse_geocode(lat, lon)}
+
+
+@app.get("/api/rainfall/zones")
+def rainfall_zones():
+    return fetch_zones()
 
 
 class TrafficFix(BaseModel):

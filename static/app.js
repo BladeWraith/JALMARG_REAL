@@ -16,10 +16,8 @@ const ROAD_ACCESS = {
 };
 
 const map = L.map("map", { zoomControl: true });
-L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-  attribution: "&copy; OpenStreetMap &copy; CARTO",
-  maxZoom: 19,
-}).addTo(map);
+const tileOpts = { attribution: "&copy; OpenStreetMap &copy; CARTO", maxZoom: 19 };
+let tileLayer = L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", tileOpts).addTo(map);
 
 const layers = {
   floods: L.layerGroup().addTo(map),
@@ -28,6 +26,7 @@ const layers = {
   facilities: L.layerGroup().addTo(map),
   route: L.layerGroup().addTo(map),
   picks: L.layerGroup().addTo(map),
+  zones: L.layerGroup().addTo(map),
 };
 // Feature 1 overlay reads JalMarg.map. Feature 2 should Object.assign, not replace.
 window.JalMarg = Object.assign(window.JalMarg || {}, { map, layers });
@@ -39,6 +38,16 @@ let dest = null;
 let routeResult = null;
 let selectedRouteId = null;
 let prefer = "balanced";
+let useZones = false;
+let originName = "Origin";
+let destName = "Destination";
+
+const originInput = document.getElementById("originInput");
+const destInput = document.getElementById("destInput");
+const placeOptions = document.getElementById("placeOptions");
+const themeToggle = document.getElementById("themeToggle");
+const liveLocation = document.getElementById("liveLocation");
+const locationStatus = document.getElementById("locationStatus");
 
 const OPTION_COLORS = ["#2fd3c3", "#7aa2ff", "#e6b325", "#c08bff", "#ff8a4a"];
 
@@ -52,6 +61,34 @@ const presetStory = document.getElementById("presetStory");
 const disclaimer = document.getElementById("disclaimer");
 const updatedAt = document.getElementById("updatedAt");
 const liveRainNote = document.getElementById("liveRainNote");
+const weatherPanel = document.getElementById("weatherPanel");
+const weatherList = document.getElementById("weatherList");
+const weatherStamp = document.getElementById("weatherStamp");
+const weatherMode = document.getElementById("weatherMode");
+const rerouteNote = document.getElementById("rerouteNote");
+const clockLabel = document.getElementById("clockLabel");
+
+const REROUTE_MM = 8;
+let zonePoll = null;
+let lastZoneFingerprint = null;
+let lastRouteSignature = null;
+
+function applyTheme(theme) {
+  const next = theme === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem("jalMargTheme", next);
+  const light = next === "light";
+  if (themeToggle) {
+    themeToggle.setAttribute("aria-label", light ? "Switch to dark mode" : "Switch to light mode");
+    themeToggle.title = light ? "Switch to dark mode" : "Switch to light mode";
+    themeToggle.classList.toggle("is-light", light);
+  }
+  tileLayer.setUrl(
+    light
+      ? "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
+      : "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+  );
+}
 
 function rainMm() {
   return Number(rainEl.value);
@@ -67,6 +104,121 @@ async function getJson(url, opts) {
   const res = await fetch(url, opts);
   if (!res.ok) throw new Error(`${res.status} ${url}`);
   return res.json();
+}
+
+function fillPlaceList(extra) {
+  if (!placeOptions) return;
+  const seen = new Set();
+  placeOptions.innerHTML = "";
+  const rows = (meta && meta.nodes ? meta.nodes.map((n) => n.name) : []).concat(extra || []);
+  rows.forEach((name) => {
+    if (!name || seen.has(name)) return;
+    seen.add(name);
+    const opt = document.createElement("option");
+    opt.value = name;
+    placeOptions.appendChild(opt);
+  });
+}
+
+function landmarkByName(value) {
+  const q = (value || "").trim().toLowerCase();
+  if (!q || !meta) return null;
+  return meta.nodes.find((n) => n.name.toLowerCase() === q) || null;
+}
+
+function setPoint(kind, point, name) {
+  if (kind === "origin") {
+    origin = point;
+    originName = name || originName;
+    if (originInput) originInput.value = originName;
+  } else {
+    dest = point;
+    destName = name || destName;
+    if (destInput) destInput.value = destName;
+  }
+  drawPicks();
+}
+
+function zoneColor(mm, status) {
+  if (status === "unavailable" || mm == null) return "#8b98a5";
+  if (status === "stale") return "#c4a35a";
+  if (mm < 8) return "#7aa2ff";
+  if (mm < 25) return "#e6b325";
+  if (mm < 50) return "#ff8a4a";
+  return "#ff5a3c";
+}
+
+function zoneFingerprint(zones) {
+  return (zones || []).map((z) => `${z.id}:${z.status}:${z.rain_mm}`).join("|");
+}
+
+function maxRainDelta(prevFp, zones) {
+  if (!prevFp) return 0;
+  const prev = {};
+  prevFp.split("|").forEach((bit) => {
+    const [id, , mm] = bit.split(":");
+    prev[id] = mm === "null" || mm === "undefined" ? null : Number(mm);
+  });
+  let best = 0;
+  (zones || []).forEach((z) => {
+    const a = prev[z.id];
+    const b = z.rain_mm;
+    if (a == null || b == null) {
+      if (a !== b) best = Math.max(best, REROUTE_MM);
+      return;
+    }
+    best = Math.max(best, Math.abs(a - b));
+  });
+  return best;
+}
+
+function drawZones(zones) {
+  layers.zones.clearLayers();
+  if (!useZones) return;
+  (zones || []).forEach((z) => {
+    const status = z.status || (z.ok ? "ok" : "unavailable");
+    const color = zoneColor(z.rain_mm, status);
+    const label = z.rain_mm == null ? "unavailable" : `${z.rain_mm} mm`;
+    L.circle([z.lat, z.lon], {
+      radius: 7000,
+      color,
+      weight: 2,
+      fillColor: color,
+      fillOpacity: 0.12,
+    })
+      .bindPopup(`<b>${z.name}</b><br>${label}<br>status: ${status}`)
+      .addTo(layers.zones);
+  });
+}
+
+function renderWeatherPanel(data) {
+  if (!weatherPanel) return;
+  if (!useZones) {
+    weatherPanel.hidden = true;
+    if (clockLabel) clockLabel.textContent = "scenario";
+    return;
+  }
+  weatherPanel.hidden = false;
+  const stale = data.zones_stale;
+  const ok = data.zones_ok;
+  if (weatherMode) {
+    weatherMode.textContent = stale ? "STALE" : ok ? "LIVE" : "UNAVAILABLE";
+    weatherMode.className = `mode-badge${stale ? " is-stale" : ok ? "" : " is-bad"}`;
+  }
+  if (weatherStamp) {
+    const when = data.zones_fetched_at || data.updated_at;
+    weatherStamp.textContent = `${data.zones_source || "Open-Meteo"} · ${fmtTime(when)}`;
+  }
+  if (clockLabel) clockLabel.textContent = stale ? "stale weather" : "live weather";
+  if (weatherList) {
+    weatherList.innerHTML = (data.zones || [])
+      .map((z) => {
+        const status = z.status || (z.ok ? "ok" : "unavailable");
+        const mm = z.rain_mm == null ? "—" : `${z.rain_mm} mm`;
+        return `<li><span class="swatch" style="background:${zoneColor(z.rain_mm, status)}"></span><b>${z.name}</span> ${mm} <small>${status}</small></li>`;
+      })
+      .join("");
+  }
 }
 
 function popupHtml(spot) {
@@ -154,6 +306,8 @@ function drawScenario(data) {
 
   disclaimer.textContent = data.disclaimer;
   updatedAt.textContent = fmtTime(data.updated_at);
+  drawZones(useZones ? data.zones : []);
+  renderWeatherPanel(data);
 }
 
 function nodeLatLng(nodeId) {
@@ -176,13 +330,17 @@ function applyPreset() {
   if (!p) return;
   origin = nodeLatLng(p.origin.node);
   dest = nodeLatLng(p.dest.node);
+  originName = (origin && meta.nodes.find((n) => n.id === p.origin.node)?.name) || "Origin";
+  destName = (dest && meta.nodes.find((n) => n.id === p.dest.node)?.name) || "Destination";
+  if (originInput) originInput.value = originName;
+  if (destInput) destInput.value = destName;
   presetStory.textContent = p.story;
   drawPicks();
 }
 
 async function loadScenario() {
   rainValue.textContent = String(rainMm());
-  const data = await getJson(`/api/scenario?rain_mm=${rainMm()}`);
+  const data = await getJson(`/api/scenario?rain_mm=${rainMm()}&use_zones=${useZones ? "true" : "false"}`);
   drawScenario(data);
 }
 
@@ -252,6 +410,9 @@ function renderRouteBox(result) {
       const types = roadTypesLine(opt.road_types);
       const via = opt.via && opt.via.length ? `via ${opt.via.slice(0, 3).join(" → ")}` : "";
       const notes = (opt.safety_notes || []).slice(0, 1).join(" ");
+      const weather = (opt.weather_along || [])
+        .map((z) => `${z.name} ${z.rain_mm == null ? "?" : z.rain_mm + " mm"}`)
+        .join(" → ");
       return `<button type="button" class="route-opt${selected ? " is-selected" : ""}${opt.recommended ? " is-recommended" : ""}" data-route-id="${opt.id}" style="--opt-accent:${OPTION_COLORS[i % OPTION_COLORS.length]}">
         <div class="route-opt-top"><span class="route-opt-label">${opt.label}</span>${rec}${wet}</div>
         <div class="route-opt-metrics">
@@ -261,6 +422,7 @@ function renderRouteBox(result) {
         </div>
         <div class="route-opt-meta">${types}</div>
         <div class="route-opt-meta">${via}</div>
+        ${weather ? `<div class="route-opt-meta">Rain along path: ${weather}</div>` : ""}
         <div class="route-opt-note">${notes}</div>
       </button>`;
     })
@@ -288,7 +450,7 @@ async function computeRoute() {
   const result = await getJson("/api/route", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ origin, dest, rain_mm: rainMm(), prefer }),
+    body: JSON.stringify({ origin, dest, rain_mm: rainMm(), prefer, use_zones: useZones }),
   });
   if (result.error) {
     layers.route.clearLayers();
@@ -301,11 +463,58 @@ async function computeRoute() {
     || null;
   drawRouteOptions(result, selectedRouteId);
   renderRouteBox(result);
+  lastRouteSignature = routeSignature(result);
+}
+
+function stopZonePoll() {
+  if (zonePoll) {
+    clearInterval(zonePoll);
+    zonePoll = null;
+  }
+  lastZoneFingerprint = null;
+  if (rerouteNote) {
+    rerouteNote.hidden = true;
+    rerouteNote.textContent = "";
+  }
+}
+
+function startZonePoll() {
+  if (zonePoll) clearInterval(zonePoll);
+  zonePoll = setInterval(pollLiveWeather, 45000);
+}
+
+function routeSignature(result) {
+  if (!result || !result.options) return "";
+  const rec = result.options.find((o) => o.id === result.recommended_id) || result.options[0];
+  if (!rec) return "";
+  return `${rec.id}:${rec.km}:${rec.minutes}:${(rec.via || []).join(",")}`;
+}
+
+async function pollLiveWeather() {
+  if (!useZones) return;
+  const pack = await getJson("/api/rainfall/zones");
+  const next = zoneFingerprint(pack.zones);
+  const delta = maxRainDelta(lastZoneFingerprint, pack.zones);
+  const prevSig = lastRouteSignature;
+  lastZoneFingerprint = next;
+  await loadScenario();
+  if (origin && dest && delta >= REROUTE_MM) {
+    await computeRoute();
+    const nowSig = routeSignature(routeResult);
+    if (rerouteNote) {
+      rerouteNote.hidden = false;
+      rerouteNote.textContent = nowSig && prevSig && nowSig !== prevSig
+        ? `Live rain changed by ${delta.toFixed(0)} mm in at least one cell. Ambulance path was updated.`
+        : `Live rain changed by ${delta.toFixed(0)} mm. Current path is still acceptable.`;
+    }
+  }
 }
 
 let rainTimer = null;
 rainEl.addEventListener("input", () => {
   rainValue.textContent = String(rainMm());
+  useZones = false;
+  stopZonePoll();
   clearTimeout(rainTimer);
   rainTimer = setTimeout(async () => {
     await loadScenario();
@@ -316,21 +525,30 @@ rainEl.addEventListener("input", () => {
 document.querySelectorAll("[data-rain]").forEach((btn) => {
   btn.addEventListener("click", async () => {
     rainEl.value = btn.dataset.rain;
+    useZones = false;
+    stopZonePoll();
     await loadScenario();
     layers.route.clearLayers();
   });
 });
 
 document.getElementById("liveRain").addEventListener("click", async () => {
-  const live = await getJson("/api/rainfall");
-  if (!live.ok) {
-    liveRainNote.textContent = `Open-Meteo failed: ${live.error}`;
-    return;
+  const pack = await getJson("/api/rainfall/zones");
+  useZones = true;
+  const bits = (pack.zones || [])
+    .slice(0, 4)
+    .map((z) => `${z.name} ${z.rain_mm == null ? "?" : z.rain_mm + " mm"}`)
+    .join("; ");
+  if (pack.stale) {
+    liveRainNote.textContent = `Using stale zones (${pack.source}). ${bits}. Missing rain is not treated as 0 mm.`;
+  } else if (!pack.ok) {
+    liveRainNote.textContent = `Live weather unavailable (${pack.source}). Routing treats missing cells as uncertain, not dry.`;
+  } else {
+    liveRainNote.textContent = `Live zones (${pack.source}). ${bits}. Slider is a separate simulation mode.`;
   }
-  const mm = Math.round(live.suggested_slider_mm);
-  rainEl.value = String(mm);
-  liveRainNote.textContent = `Live: ${live.current_mm} mm now, ${live.past3h_mm} mm in past 3h (${live.source}). Slider set to ${mm} mm so the map is visible.`;
+  lastZoneFingerprint = zoneFingerprint(pack.zones);
   await loadScenario();
+  startZonePoll();
 });
 
 document.getElementById("routeBtn").addEventListener("click", computeRoute);
@@ -344,21 +562,98 @@ document.querySelectorAll("[data-prefer]").forEach((btn) => {
   });
 });
 
-map.on("click", (ev) => {
+map.on("click", async (ev) => {
   const pt = { lat: ev.latlng.lat, lon: ev.latlng.lng };
-  if (clickMode === "origin") {
-    origin = pt;
-    clickMode = "dest";
-  } else {
-    dest = pt;
-    clickMode = "origin";
-  }
-  drawPicks();
+  const kind = clickMode === "origin" ? "origin" : "dest";
+  clickMode = kind === "origin" ? "dest" : "origin";
+  const rev = await getJson(`/api/reverse?lat=${pt.lat}&lon=${pt.lon}`);
+  const name = rev.name || `${pt.lat.toFixed(4)}, ${pt.lon.toFixed(4)}`;
+  setPoint(kind, pt, name);
+  if (locationStatus) locationStatus.textContent = kind === "origin" ? "Origin set from map." : "Destination set from map.";
 });
+
+async function applyTypedPlace(kind) {
+  const input = kind === "origin" ? originInput : destInput;
+  if (!input) return;
+  const hit = landmarkByName(input.value);
+  if (hit) {
+    setPoint(kind, { lat: hit.lat, lon: hit.lon, node: hit.id }, hit.name);
+    return;
+  }
+  const q = input.value.trim();
+  if (q.length < 2) return;
+  const pack = await getJson(`/api/geocode?q=${encodeURIComponent(q)}`);
+  const first = (pack.results || [])[0];
+  if (!first) {
+    if (locationStatus) locationStatus.textContent = "No match. Try a landmark or click the map.";
+    return;
+  }
+  fillPlaceList((pack.results || []).map((r) => r.label));
+  setPoint(kind, { lat: first.lat, lon: first.lon }, first.name);
+}
+
+let searchTimer = null;
+function onPlaceInput(kind) {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(async () => {
+    const input = kind === "origin" ? originInput : destInput;
+    const q = (input && input.value) || "";
+    if (q.length < 2) return;
+    const pack = await getJson(`/api/geocode?q=${encodeURIComponent(q)}`);
+    fillPlaceList((pack.results || []).map((r) => r.label || r.name));
+  }, 280);
+}
+
+if (originInput) {
+  originInput.addEventListener("input", () => onPlaceInput("origin"));
+  originInput.addEventListener("change", () => applyTypedPlace("origin"));
+}
+if (destInput) {
+  destInput.addEventListener("input", () => onPlaceInput("dest"));
+  destInput.addEventListener("change", () => applyTypedPlace("dest"));
+}
+
+if (themeToggle) {
+  applyTheme(document.documentElement.dataset.theme || "dark");
+  themeToggle.addEventListener("click", () => {
+    applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+  });
+}
+
+if (liveLocation) {
+  liveLocation.addEventListener("click", async () => {
+    if (!navigator.geolocation) {
+      if (locationStatus) locationStatus.textContent = "This browser has no GPS.";
+      return;
+    }
+    if (locationStatus) locationStatus.textContent = "Asking for location…";
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        const kmh = pos.coords.speed == null ? null : pos.coords.speed * 3.6;
+        if (window.JalMarg && typeof JalMarg.reportFix === "function" && kmh != null) {
+          JalMarg.reportFix({ lat, lon, speed_kmh: kmh });
+        }
+        const rev = await getJson(`/api/reverse?lat=${lat}&lon=${lon}`);
+        setPoint("origin", { lat, lon }, rev.name || "My location");
+        map.setView([lat, lon], Math.max(map.getZoom(), 13));
+        if (locationStatus) locationStatus.textContent = "From set to live GPS.";
+      },
+      (err) => {
+        if (locationStatus) locationStatus.textContent = err.code === 1
+          ? "Location blocked. Allow it in the address bar."
+          : "Could not get GPS.";
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  });
+}
 
 (async function init() {
   meta = await getJson("/api/meta");
   map.setView([meta.city.lat, meta.city.lon], meta.city.zoom);
+  fillPlaceList();
   for (const p of meta.presets) {
     const opt = document.createElement("option");
     opt.value = p.id;

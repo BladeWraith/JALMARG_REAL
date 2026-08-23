@@ -29,6 +29,8 @@ const layers = {
   route: L.layerGroup().addTo(map),
   picks: L.layerGroup().addTo(map),
 };
+// Feature 1 overlay reads JalMarg.map. Feature 2 should Object.assign, not replace.
+window.JalMarg = Object.assign(window.JalMarg || {}, { map, layers });
 
 let meta = null;
 let clickMode = "origin";

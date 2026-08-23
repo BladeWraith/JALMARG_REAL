@@ -233,6 +233,12 @@ def _path_flood_labels(path: list[int], by_pair: dict[frozenset[int], dict]) -> 
     return names
 
 
+def _live_minutes(u: int, v: int, d: dict) -> float:
+    from app.traffic import live_minutes
+
+    return live_minutes(u, v, d)
+
+
 def _path_payload(
     g: nx.Graph,
     path: list[int],
@@ -254,7 +260,7 @@ def _path_payload(
     for u, v in zip(path, path[1:]):
         e = g.edges[u, v]
         metres += e["metres"]
-        minutes += e["minutes"]
+        minutes += _live_minutes(u, v, e)
         bucket = _ROAD_TYPE_BUCKET.get(e.get("klass", ""), "other")
         type_m[bucket] = type_m.get(bucket, 0.0) + e["metres"]
         seg = _edge_coords(g, u, v)
@@ -391,7 +397,7 @@ def route(origin: dict, dest: dict, edge_scores: list[dict], prefer: str = "bala
     dry = _dry_graph(blocked)
 
     def w_time(u, v, d):
-        return d["minutes"]
+        return _live_minutes(u, v, d)
 
     def w_length(u, v, d):
         return d["metres"]
@@ -405,7 +411,7 @@ def route(origin: dict, dest: dict, edge_scores: list[dict], prefer: str = "bala
     def w_balanced(u, v, d):
         scored = by_pair.get(frozenset((u, v)))
         risk = float(scored["risk"]) if scored else 0.0
-        return d["minutes"] * (1.0 + 3.0 * risk)
+        return _live_minutes(u, v, d) * (1.0 + 3.0 * risk)
 
     candidates: list[tuple[str, str, nx.Graph, object]] = [
         ("fastest", "Shortest travel time", GRAPH, w_time),
